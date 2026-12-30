@@ -50,3 +50,13 @@ class MemoryStorage implements Storage {
   removeItem(key: string) { this.values.delete(key) }
   setItem(key: string, value: string) { this.values.set(key, value) }
 }
+
+it.each([['annualDrift', ' '], ['seed', ''], ['leverages', '1,,3']])('rejects incomplete %s', (key, value) => {
+  const query = new URLSearchParams(encodeParams(DEFAULT_SIMULATION_PARAMS))
+  query.set(key, value)
+  expect(decodeParams(query.toString())).toBeNull()
+})
+
+it('rejects ambiguous duplicate parameters', () => {
+  expect(decodeParams(encodeParams(DEFAULT_SIMULATION_PARAMS) + '&seed=3')).toBeNull()
+})

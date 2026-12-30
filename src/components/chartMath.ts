@@ -1,3 +1,13 @@
+import type { SamplePath } from '../simulation/types'
+
+export function samplePoints(sample: SamplePath): [number, number][] {
+  const end = sample.wipeoutYear
+  const points = sample.values.slice(0, end === undefined ? undefined : Math.ceil(end))
+    .map((value, year): [number, number] => [year, value])
+  if (end !== undefined) points.push([end, 0])
+  return points
+}
+
 export function toInvestmentMultiple(value: number, initialInvestment: number): number {
   return initialInvestment > 0 ? value / initialInvestment : 0
 }

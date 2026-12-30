@@ -48,3 +48,9 @@ describe('אמינות סטטיסטית', () => {
     expect(interval.upper).toBeCloseTo(0.007873464296037741, 12)
   })
 })
+
+it("keeps exact decimal tail sizes aligned with the observations", () => {
+  expect(tailObservationCount(100, 0.07)).toBe(7)
+  expect(tailObservationCount(1000, 0.14)).toBe(140)
+  expect(tailObservationCount(101, 0.14)).toBe(15)
+})

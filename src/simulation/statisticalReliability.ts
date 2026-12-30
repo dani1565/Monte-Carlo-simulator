@@ -3,7 +3,10 @@ export type StatisticalWarningLevel = 'strong' | 'moderate' | null
 const WILSON_95_Z = 1.959963984540054
 
 export function tailObservationCount(paths: number, percentile: number): number {
-  return Math.max(1, Math.ceil(paths * percentile))
+  // Multiplication may put an integer just above its boundary (100 × 0.07).
+  const count = paths * percentile
+  const nearest = Math.round(count)
+  return Math.max(1, Math.abs(count - nearest) <= count * Number.EPSILON ? nearest : Math.ceil(count))
 }
 
 export function degreesOfFreedomWarningLevel(degreesOfFreedom: number): StatisticalWarningLevel {

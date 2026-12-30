@@ -133,7 +133,7 @@ test('תרחיש S&P היסטורי מכוון לזנבות לחץ ומסביר 
   await page.getByRole('button', { name: 'הבא' }).click()
   await expect(page.locator('.tour-step')).toContainText(/ברבור שחור הוא אירוע שוק נדיר וקיצוני/)
   await expect(page.locator('.tour-step')).toContainText(/פרמטר „עובי הזנבות” קובע כמה משקל המודל נותן לימים כאלה/)
-  await expect(page.locator('#degreesOfFreedom-description')).toHaveText(/פחות דרגות חופש פירושן יותר אירועים חריגים \(ברבורים שחורים\)/)
+  await expect(page.locator("#degreesOfFreedom-description")).toHaveText(/זנבות כבדים יותר.*סף/)
   await expect(page.locator('#degreesOfFreedom-advisory')).toHaveCount(0)
 })
 
@@ -359,4 +359,98 @@ test('פרמטרים מלאים נטענים מקישור משותף', async ({ 
   await expect(page.getByLabel('רמות מינוף להשוואה')).toHaveValue('1, 2.5')
   await expect(page.getByRole('spinbutton', { name: 'זנב חיובי' })).toHaveValue('10')
   await expect(page.getByText(/100 מסלולים · 2 שנים/)).toBeVisible({ timeout: 20_000 })
+})
+
+test("a blocked worker reports an error and allows retry", async ({ page }) => {
+  await page.addInitScript(() => {
+    const OriginalWorker = window.Worker
+    window.Worker = class extends OriginalWorker {
+      constructor() {
+        window.Worker = OriginalWorker
+        throw new DOMException('Blocked', 'SecurityError')
+      }
+    }
+  })
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1' }))
+  await expect(page.locator('.status-pill')).toContainText('החישוב נכשל')
+  await expect(page.locator('.error').first()).toBeVisible()
+  await page.locator('.run-button').click()
+  await expect(page.locator('.metric-card').first()).toBeVisible()
+})
+
+test('marks stale results until recovery and resets a shared URL', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1', annualDrift: '0.07' }))
+  await expect(page.locator('.metric-card')).toHaveCount(3)
+  await page.locator('#paths').fill('')
+  await expect(page.locator('.results-status')).toContainText('ההרצה האחרונה')
+  await page.locator('#paths').fill('200')
+  await expect(page.locator('.section-title')).toContainText('200 מסלולים')
+  await expect(page.locator('.results-status')).toHaveCount(0)
+  await expect(page.locator('#annualDrift')).toHaveValue('7')
+  await page.getByRole('button', { name: 'איפוס' }).click()
+  await page.reload()
+  await expect(page.locator('#paths')).toHaveValue('2000')
+})
+
+test('manual run cancels the queued automatic run', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        document.title += '!'
+      }
+    }
+  })
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1' }))
+  await expect(page.locator('.metric-card')).toHaveCount(3)
+  await page.locator('#paths').fill('150')
+  await page.locator('.run-button').evaluate((button) => (button as HTMLButtonElement).click())
+  await expect(page.locator('.section-title')).toContainText('150 מסלולים')
+  await page.waitForTimeout(550)
+  expect(await page.title()).toMatch(/[^!]!!$/)
+})
+
+test('warns on an incomplete shared link instead of silently using defaults', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ annualDrift: '' }))
+  await expect(page.getByText(/הקישור מכיל פרמטרים לא תקינים/)).toBeVisible()
+})
+
+test('distinguishes small probabilities and balances from zero', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ paths: '100000', years: '1', tradingDays: '1',
+    leverages: '1', initialInvestment: '1', annualDrift: '-0.99', annualVolatility: '0' }))
+  await expect(page.locator('.wipeout-sampling-note')).toContainText('0.0038%')
+  await expect(page.locator('.metric-main b')).toContainText('0.01')
+})
+
+test('resizes the charts and wraps many leverage tabs on narrow screens', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1',
+    leverages: '1,2,3,4,5,6,7,8,9,10,11,12' }))
+  const canvas = page.locator('canvas').first()
+  await expect(canvas).toBeVisible()
+  await page.setViewportSize({ width: 360, height: 760 })
+  await expect.poll(() => canvas.evaluate((el) =>
+    Math.abs(el.width - el.getBoundingClientRect().width * devicePixelRatio))).toBeLessThan(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('reports numerical limits instead of false wipeouts and allows recovery', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '100', tradingDays: '1',
+    leverages: '1', annualDrift: '-0.99999', annualVolatility: '0' }))
+  await expect(page.locator('.error').first()).toContainText('דיוק')
+  await page.locator('#years').fill('1')
+  await expect(page.locator('.metric-card')).toHaveCount(1)
+})
+
+test('shows a zero median without a fictitious ratio and aligns the df slider', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1',
+    leverages: '1', annualDrift: '-1', annualVolatility: '0' }))
+  await expect(page.locator('.metric-card')).toContainText('אינו מוגדר')
+  await expect(page.getByRole('slider', { name: /עובי הזנבות/ })).toHaveValue('5')
+})
+
+test('warns when a shared link is missing its leverage list', async ({ page }) => {
+  const query = sharedScenario()
+  query.delete('leverages')
+  await page.goto('/?' + query)
+  await expect(page.getByText(/הקישור מכיל פרמטרים לא תקינים/)).toBeVisible()
 })

@@ -81,7 +81,7 @@ describe('מנוע הסימולציה', () => {
   it('משאיר תיק שנמחק באופן טבעי באפס', () => {
     const result = simulate({
       ...DEFAULT_SIMULATION_PARAMS,
-      leverages: [5], years: 1, paths: 100, annualDrift: -100, annualVolatility: 0,
+      leverages: [5], years: 1, paths: 100, annualDrift: -1, annualVolatility: 0,
       degreesOfFreedom: 5, cvarPercentile: 0.05, seed: 7,
     })
     expect(result.results[0].wipeoutRate).toBe(1)
@@ -144,4 +144,26 @@ describe('מנוע הסימולציה', () => {
     expect(result.results[1].valueLimitExceededRate).toBe(1)
     expect(result.results[1].median).toBe(1e15)
   })
+})
+
+it('records a first-day wipeout at the end of that trading day', () => {
+  const [r] = simulate({ ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 1,
+    tradingDays: 4, annualDrift: -1, annualVolatility: 0 }).results
+  expect(r.samples[0].wipeoutYear).toBe(0.25)
+})
+
+it('rejects invalid model inputs before entering the random sampler', () => {
+  expect(() => simulate({ ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 1, tradingDays: 1, degreesOfFreedom: 2 })).toThrow()
+})
+
+it('does not report a numerical underflow as a total market loss', () => {
+  expect(() => simulate({ ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 100, leverages: [1],
+    annualDrift: -0.99999, annualVolatility: 0, tradingDays: 1 })).toThrow(/דיוק/)
+})
+
+it('wipes out exactly at a 25% one-step loss with 4x leverage, but not just below it', () => {
+  const p = { ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 1, tradingDays: 1,
+    leverages: [4], annualVolatility: 0 }
+  expect(simulate({ ...p, annualDrift: -0.25 }).results[0].wipedOutCount).toBe(100)
+  expect(simulate({ ...p, annualDrift: -0.24999999999999997 }).results[0].wipedOutCount).toBe(0)
 })

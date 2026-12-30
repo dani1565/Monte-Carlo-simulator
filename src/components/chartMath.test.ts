@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { leverageColor, toInvestmentMultiple } from './chartMath'
+import { samplePoints, leverageColor, toInvestmentMultiple } from './chartMath'
 
 describe('יחידות הגרפים', () => {
   it('ממיר סכום מוחלט למכפיל ביחס להשקעה ההתחלתית', () => {
@@ -19,4 +19,8 @@ describe('יחידות הגרפים', () => {
     expect(standardColors).not.toContain(leverageColor(2.5))
     expect(leverageColor(20)).toMatch(/^#[0-9a-f]{6}$/i)
   })
+})
+it('draws the first-day wipeout at zero and keeps the starting point', () => {
+  expect(samplePoints({ wipedOut: true, wipeoutYear: 0.25, values: [100, 0, 0] })).toEqual([[0, 100], [0.25, 0]])
+  expect(samplePoints({ wipedOut: true, wipeoutYear: 2, values: [100, 50, 0] })).toEqual([[0, 100], [1, 50], [2, 0]])
 })

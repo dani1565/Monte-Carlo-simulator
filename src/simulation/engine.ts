@@ -1,3 +1,4 @@
+import { validateSimulationParams } from './validation'
 import { SeededRandom } from './random'
 import { createHistogram, expectedShortfall, expectedUpside, mean, percentile } from './statistics'
 import type { LeverageResult, SamplePath, SimulationParams, SimulationResult, TimePoint } from './types'
@@ -5,7 +6,14 @@ import type { LeverageResult, SamplePath, SimulationParams, SimulationResult, Ti
 const SAMPLE_COUNT = 32
 const MAX_PORTFOLIO_VALUE = 1e15
 
+// Smallest normal IEEE-754 double. Subnormal balances lose significant bits.
+const MIN_NORMAL = 2 ** -1022
+
 export function simulate(params: SimulationParams, onProgress?: (progress: number) => void): SimulationResult {
+  const errors = validateSimulationParams(params)
+  // Small deterministic samples are useful for research and unit tests.
+  if (Number.isInteger(params.paths) && params.paths > 0 && params.paths < 100) delete errors.paths
+  if (Object.keys(errors).length) throw new RangeError(Object.values(errors).join(' '))
   const started = performance.now()
   const random = new SeededRandom(params.seed)
   const values = params.leverages.map(() => new Float64Array(params.paths).fill(params.initialInvestment))
@@ -15,7 +23,10 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
     Array.from({ length: Math.min(SAMPLE_COUNT, params.paths) }, () => ({ wipedOut: false, values: [params.initialInvestment] })),
   )
   const timelines: TimePoint[][] = params.leverages.map(() => [summaryPoint(0, new Float64Array(params.paths).fill(params.initialInvestment))])
-  const dailyDrift = Math.expm1(Math.log1p(params.annualDrift) / params.tradingDays)
+  // A log/exp round trip can move an exact one-step loss off the wipeout boundary.
+  const dailyDrift = params.tradingDays === 1
+    ? params.annualDrift
+    : Math.expm1(Math.log1p(params.annualDrift) / params.tradingDays)
   const dailyVolatility = params.annualVolatility / Math.sqrt(params.tradingDays)
   const tailScale = Math.sqrt((params.degreesOfFreedom - 2) / params.degreesOfFreedom)
 
@@ -25,13 +36,17 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
         const indexReturn = Math.max(-1, dailyDrift + dailyVolatility * random.studentT(params.degreesOfFreedom) * tailScale)
         params.leverages.forEach((leverage, leverageIndex) => {
           if (wipedOut[leverageIndex][path]) return
-          const next = values[leverageIndex][path] * Math.max(0, 1 + leverage * indexReturn)
-          if (next <= 0 || !Number.isFinite(next)) {
+          const factor = Math.max(0, 1 + leverage * indexReturn)
+          const next = values[leverageIndex][path] * factor
+          if (factor > 0 && next < MIN_NORMAL) {
+            throw new RangeError('היתרה קטנה מטווח הדיוק המספרי. נסו תקופה קצרה יותר.')
+          }
+          if (factor === 0) {
             values[leverageIndex][path] = 0
             wipedOut[leverageIndex][path] = 1
             if (path < SAMPLE_COUNT) {
               samples[leverageIndex][path].wipedOut = true
-              samples[leverageIndex][path].wipeoutYear = year - 1 + day / params.tradingDays
+              samples[leverageIndex][path].wipeoutYear = year - 1 + (day + 1) / params.tradingDays
             }
           } else {
             if (next > MAX_PORTFOLIO_VALUE) valueLimitExceeded[leverageIndex][path] = 1

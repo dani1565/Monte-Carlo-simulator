@@ -1,3 +1,4 @@
+import { tailObservationCount } from './statisticalReliability'
 import type { HistogramBin } from './types'
 
 export function mean(values: number[]): number {
@@ -15,21 +16,21 @@ export function percentile(sortedValues: number[], p: number): number {
 
 export function expectedShortfall(sortedValues: number[], percentileValue: number): number {
   if (!sortedValues.length) return 0
-  const count = Math.max(1, Math.ceil(sortedValues.length * percentileValue))
+  const count = tailObservationCount(sortedValues.length, percentileValue)
   return mean(sortedValues.slice(0, count))
 }
 
 export function expectedUpside(sortedValues: number[], percentileValue: number): number {
   if (!sortedValues.length) return 0
-  const count = Math.max(1, Math.ceil(sortedValues.length * percentileValue))
+  const count = tailObservationCount(sortedValues.length, percentileValue)
   return mean(sortedValues.slice(-count))
 }
 
 export function createHistogram(values: number[], binCount = 28): HistogramBin[] {
   const positive = values.filter((value) => value > 0)
   if (!positive.length) return []
-  const minLog = Math.log10(Math.max(Math.min(...positive), 0.001))
-  const maxLog = Math.log10(Math.max(...positive))
+  const minLog = Math.log10(positive.reduce((min, value) => Math.min(min, value), Infinity))
+  const maxLog = Math.log10(positive.reduce((max, value) => Math.max(max, value), 0))
   const span = Math.max(maxLog - minLog, 0.01)
   const bins = Array.from({ length: binCount }, (_, index) => ({
     from: Math.pow(10, minLog + (index / binCount) * span),

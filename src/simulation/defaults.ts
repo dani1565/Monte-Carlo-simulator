@@ -20,7 +20,7 @@ export const PARAMETER_LIMITS = {
   paths: { min: 100, max: 100_000, step: 100 },
   annualDrift: { min: -1, max: 1, step: 0.001 },
   annualVolatility: { min: 0, max: 2, step: 0.001 },
-  degreesOfFreedom: { min: 2.01, max: 100, step: 0.1 },
+  degreesOfFreedom: { min: 2.01, max: 100, step: 0.01 },
   leverage: { min: 0.1, max: 20, step: 0.1 },
   cvarPercentile: { min: 0.01, max: 0.25, step: 0.01 },
   positiveTailPercentile: { min: 0.01, max: 0.25, step: 0.01 },
