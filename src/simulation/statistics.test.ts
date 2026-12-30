@@ -47,3 +47,16 @@ it('bins tiny positive balances without moving them above 0.001', () => {
   expect(bins[0].from).toBeCloseTo(1e-10, 15)
   expect(bins.map((bin) => bin.count)).toEqual([1, 1, 1])
 })
+
+it("keeps both tails equal to an identical balance near the reporting limit", () => {
+  const balance = 999_999_999_750_714.5
+  const finals = Array(100).fill(balance)
+  expect(expectedUpside(finals, 0.05)).toBe(balance)
+  expect(expectedShortfall(finals, 0.05)).toBe(balance)
+})
+
+it("does not lose small differences when summing a large upper tail", () => {
+  const low = 999_999_999_750_714
+  const finals = [...Array(87500).fill(low), ...Array(12500).fill(low + 2)]
+  expect(expectedUpside(finals, 0.25)).toBe(low + 1)
+})

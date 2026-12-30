@@ -3,7 +3,17 @@ import type { HistogramBin } from './types'
 
 export function mean(values: number[]): number {
   if (!values.length) return 0
-  return values.reduce((sum, value) => sum + value, 0) / values.length
+  if (values.every((value) => value === values[0])) return values[0]
+  // Kahan summation keeps rounding errors from accumulating over long samples.
+  let sum = 0
+  let correction = 0
+  for (const value of values) {
+    const adjusted = value - correction
+    const next = sum + adjusted
+    correction = (next - sum) - adjusted
+    sum = next
+  }
+  return sum / values.length
 }
 
 export function percentile(sortedValues: number[], p: number): number {
