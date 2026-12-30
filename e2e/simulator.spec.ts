@@ -454,3 +454,13 @@ test('warns when a shared link is missing its leverage list', async ({ page }) =
   await page.goto('/?' + query)
   await expect(page.getByText(/הקישור מכיל פרמטרים לא תקינים/)).toBeVisible()
 })
+
+test('keeps seven-digit amounts within a 320px screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 750 })
+  await page.goto('/?' + sharedScenario({
+    initialInvestment: '2001956', paths: '100', years: '1', tradingDays: '1',
+    leverages: '1', annualDrift: '0', annualVolatility: '0',
+  }))
+  await expect(page.locator('.tail-panels')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})

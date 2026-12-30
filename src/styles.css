@@ -25,3 +25,8 @@ button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{o
 
 .chart-tabs { flex-wrap: wrap; max-width: 100%; }
 .results-status { margin-bottom: 12px; font-size: 13px; }
+
+/* Allow wide currency amounts to move below the explanation. */
+.tail-panel { min-width: 0; flex-wrap: wrap; gap: 14px; }
+.tail-panel > div:first-child { flex: 1 1 150px; min-width: 0; }
+.tail-number { max-width: 100%; font-size: clamp(22px, 6vw, 32px); }
