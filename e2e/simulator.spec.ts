@@ -440,12 +440,16 @@ test('resizes the charts and wraps many leverage tabs on narrow screens', async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('reports numerical limits instead of false wipeouts and allows recovery', async ({ page }) => {
+test('מציג יתרות חיוביות מתחת לטווח הייצוג ומאפשר עריכה', async ({ page }) => {
   await page.goto('/?' + sharedScenario({ paths: '100', years: '100', tradingDays: '1',
     leverages: '1', annualDrift: '-0.99999', annualVolatility: '0' }))
-  await expect(page.locator('.error').first()).toContainText('דיוק')
+  await expect(page.locator('.metric-main b')).toContainText('פחות מאגורה')
+  await expect(page.locator('.metric-main')).toContainText('<1e-307×')
+  await expect(page.locator('.wipeout-sampling-note')).toContainText('0 מתוך 100')
+  await expect(page.locator('.gap-unavailable')).toHaveCount(0)
   await page.locator('#years').fill('1')
-  await expect(page.locator('.metric-card')).toHaveCount(1)
+  await expect(page.locator('.metric-main b')).not.toContainText('פחות מאגורה')
+  await expect(page.locator('.results-status')).toHaveCount(0)
 })
 
 test('shows a zero median without a fictitious ratio and aligns the df slider', async ({ page }) => {
