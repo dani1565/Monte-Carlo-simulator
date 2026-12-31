@@ -1,6 +1,8 @@
+import { displayBalance, logMean, logPercentile } from './tinyBalances'
+import { tailObservationCount } from './statisticalReliability'
 import { validateSimulationParams } from './validation'
 import { SeededRandom } from './random'
-import { createHistogram, expectedShortfall, expectedUpside, mean, percentile } from './statistics'
+import { createHistogram, histogramFromLogs, expectedShortfall, expectedUpside, mean, percentile } from './statistics'
 import type { LeverageResult, SamplePath, SimulationParams, SimulationResult, TimePoint } from './types'
 
 const SAMPLE_COUNT = 32
@@ -17,6 +19,7 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
   const started = performance.now()
   const random = new SeededRandom(params.seed)
   const values = params.leverages.map(() => new Float64Array(params.paths).fill(params.initialInvestment))
+  const tiny = params.leverages.map(() => new Map<number, number>())
   const wipedOut = params.leverages.map(() => new Uint8Array(params.paths))
   const valueLimitExceeded = params.leverages.map(() => new Uint8Array(params.paths))
   const samples: SamplePath[][] = params.leverages.map(() =>
@@ -37,9 +40,14 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
         params.leverages.forEach((leverage, leverageIndex) => {
           if (wipedOut[leverageIndex][path]) return
           const factor = Math.max(0, 1 + leverage * indexReturn)
-          const next = values[leverageIndex][path] * factor
-          if (factor > 0 && next < MIN_NORMAL) {
-            throw new RangeError('היתרה קטנה מטווח הדיוק המספרי. נסו תקופה קצרה יותר.')
+          const current = values[leverageIndex][path]
+          let next = current * factor
+          if (current < MIN_NORMAL || (next < MIN_NORMAL && factor > 0)) {
+            const logs = tiny[leverageIndex]
+            const log = (logs.get(path) ?? Math.log(current)) + Math.log(factor)
+            next = displayBalance(log)
+            if (factor > 0 && next < MIN_NORMAL) logs.set(path, log)
+            else logs.delete(path)
           }
           if (factor === 0) {
             values[leverageIndex][path] = 0
@@ -56,15 +64,16 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
       }
     }
     params.leverages.forEach((_, index) => {
-      timelines[index].push(summaryPoint(year, values[index]))
+      timelines[index].push(summaryPoint(year, values[index], tiny[index]))
       samples[index].forEach((sample, path) => sample.values.push(values[index][path]))
     })
     onProgress?.(year / params.years)
   }
 
   const results = params.leverages.map((leverage, index): LeverageResult => {
-    const finals = Array.from(values[index]).sort((a, b) => a - b)
-    const median = percentile(finals, 0.5)
+    const { sorted, logs, quantile, average } = summarize(values[index], tiny[index])
+    const median = quantile(0.5)
+    const medianLog = logs ? logPercentile(logs, 0.5) : Math.log(median)
     const wipedOutCount = wipedOut[index].reduce((sum, value) => sum + value, 0)
     const valueLimitExceededCount = valueLimitExceeded[index].reduce((sum, value) => sum + value, 0)
     return {
@@ -73,28 +82,43 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
       wipedOutCount,
       valueLimitExceededRate: valueLimitExceededCount / params.paths,
       valueLimitExceededCount,
-      mean: mean(finals),
+      mean: average,
       median,
-      cvar: expectedShortfall(finals, params.cvarPercentile),
-      positiveTailAverage: expectedUpside(finals, params.positiveTailPercentile),
-      annualizedMedian: median > 0 ? Math.pow(median / params.initialInvestment, 1 / params.years) - 1 : -1,
+      cvar: logs ? displayBalance(logMean(logs.slice(0, tailObservationCount(params.paths, params.cvarPercentile))))
+        : expectedShortfall(sorted, params.cvarPercentile),
+      positiveTailAverage: logs ? displayBalance(logMean(logs.slice(-tailObservationCount(params.paths, params.positiveTailPercentile))))
+        : expectedUpside(sorted, params.positiveTailPercentile),
+      meanMedianRatio: logs && median > 0 ? Math.exp(logMean(logs) - medianLog) : undefined,
+      annualizedMedian: median / params.initialInvestment < MIN_NORMAL
+        ? Math.expm1((medianLog - Math.log(params.initialInvestment)) / params.years)
+        : Math.pow(median / params.initialInvestment, 1 / params.years) - 1,
       percentiles: {
-        p5: percentile(finals, 0.05), p25: percentile(finals, 0.25),
-        p75: percentile(finals, 0.75), p95: percentile(finals, 0.95),
+        p5: quantile(0.05), p25: quantile(0.25),
+        p75: quantile(0.75), p95: quantile(0.95),
       },
       timeline: timelines[index],
       samples: samples[index],
-      histogram: createHistogram(finals),
+      histogram: logs ? histogramFromLogs(logs.filter(Number.isFinite).map((log) => log / Math.LN10)) : createHistogram(sorted),
     }
   })
   return { params, results, portfolioValueLimit: MAX_PORTFOLIO_VALUE, durationMs: performance.now() - started }
 }
 
-function summaryPoint(year: number, source: Float64Array): TimePoint {
+function summarize(source: Float64Array, tiny?: Map<number, number>) {
+  if (tiny?.size) {
+    const logs = Array.from(source, (value, path) => tiny.get(path) ?? Math.log(value)).sort((a, b) => a - b)
+    return { logs, sorted: undefined, average: displayBalance(logMean(logs)),
+      quantile: (p: number) => displayBalance(logPercentile(logs, p)) }
+  }
   const sorted = Array.from(source).sort((a, b) => a - b)
+  return { sorted, average: mean(sorted), quantile: (p: number) => percentile(sorted, p) }
+}
+
+function summaryPoint(year: number, source: Float64Array, tiny?: Map<number, number>): TimePoint {
+  const { average, quantile } = summarize(source, tiny)
   return {
-    year, mean: mean(sorted), median: percentile(sorted, 0.5),
-    p5: percentile(sorted, 0.05), p25: percentile(sorted, 0.25),
-    p75: percentile(sorted, 0.75), p95: percentile(sorted, 0.95),
+    year, mean: average, median: quantile(0.5),
+    p5: quantile(0.05), p25: quantile(0.25),
+    p75: quantile(0.75), p95: quantile(0.95),
   }
 }

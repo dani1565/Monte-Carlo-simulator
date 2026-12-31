@@ -19,6 +19,7 @@ import { decodeParams, encodeParams, hasInvalidScenario, safeBrowserLoad, safeBr
 
 export default function App() {
   const [params, setParams] = useState(loadInitialParams)
+  const [invalidLink, setInvalidLink] = useState(() => hasInvalidScenario(window.location.search))
   const [drafts, setDrafts] = useState(() => paramsToDrafts(params))
   const [result, setResult] = useState<SimulationResult | null>(null)
   const [progress, setProgress] = useState(0)
@@ -106,23 +107,25 @@ export default function App() {
   const insight = useMemo(() => {
     if (!selectedResult) return ''
     if (selectedResult.valueLimitExceededCount > 0) return `במינוף ${selectedResult.leverage}×, ${selectedResult.valueLimitExceededCount.toLocaleString('he-IL')} מסלולים עברו את תקרת החישוב. לכן מדדי השווי המסומנים הם חסמים תחתונים, ולא מוצג פער בין הממוצע לחציון.`
-    const gap = selectedResult.median > 0 ? selectedResult.mean / selectedResult.median : Infinity
+    const gap = selectedResult.meanMedianRatio ?? (selectedResult.median > 0 ? selectedResult.mean / selectedResult.median : Infinity)
     if (selectedResult.wipeoutRate > .25) return `במינוף ${selectedResult.leverage}×, ${percent(selectedResult.wipeoutRate)} מהמסלולים הגיעו לאפס. הממוצע אינו מספר את הסיפור של המשקיע הטיפוסי.`
     if (gap > 2) return `הממוצע גבוה פי ${formatNumber(gap)} מהחציון — מעט תוצאות חריגות מושכות אותו כלפי מעלה.`
     return `בתרחיש הזה הפער בין הממוצע לחציון מתון יחסית, אך הזנב השלילי עדיין ראוי לתשומת לב.`
   }, [selectedResult])
 
   const updateNumber = (key: Exclude<keyof SimulationParams, 'leverages'>, raw: string, scale = 1) => {
+    setInvalidLink(false)
     setDrafts((current) => ({ ...current, [key]: raw }))
     const value = raw.trim() === '' ? Number.NaN : Number(raw) / scale
     setParams((current) => ({ ...current, [key]: value }))
   }
   const updateLeverages = (raw: string) => {
+    setInvalidLink(false)
     setDrafts((current) => ({ ...current, leverages: raw }))
     const values = raw.trim() === '' ? [] : raw.split(',').map((value) => Number(value.trim()))
     setParams((current) => ({ ...current, leverages: values }))
   }
-  const replaceParams = (next: SimulationParams) => { setParams(next); setDrafts(paramsToDrafts(next)) }
+  const replaceParams = (next: SimulationParams) => { setInvalidLink(false); setParams(next); setDrafts(paramsToDrafts(next)) }
   const shareScenario = async () => {
     if (hasValidationErrors) return
     const url = new URL(window.location.href)
@@ -162,7 +165,7 @@ export default function App() {
             window.history.replaceState(null, '', window.location.pathname + window.location.hash)
             replaceParams(DEFAULT_SIMULATION_PARAMS)
           }}>איפוס</button></div></div>
-          {hasInvalidScenario(window.location.search) &&
+          {invalidLink &&
             <p className="field-advisory" role="alert">הקישור מכיל פרמטרים לא תקינים. נטענו הגדרות שמורות או ברירות מחדל.</p>}
           {shareFeedback && <p className="share-feedback" role="status">{shareFeedback}</p>}
           <fieldset className="parameter-section">
@@ -283,11 +286,11 @@ function ParameterGlossary() {
 }
 
 function MetricCard({ item, initialInvestment, paths, active, onClick }: { item: SimulationResult['results'][number]; initialInvestment: number; paths: number; active: boolean; onClick: () => void }) {
-  const gap = item.median ? item.mean / item.median : Infinity
+  const gap = item.meanMedianRatio ?? (item.median ? item.mean / item.median : Infinity)
   const lowerBound = item.valueLimitExceededCount > 0
   return <button className={`metric-card ${active ? 'active' : ''}`} onClick={onClick} style={{ '--accent': leverageColor(item.leverage) } as React.CSSProperties}>
     <div className="metric-top"><strong>{item.leverage}×</strong>{lowerBound ? <span className="lower-bound-badge">חסם תחתון</span> : <span>מינוף יומי</span>}</div>
-    <div className="metric-main"><small>שווי חציוני</small><b><ValueDisplay value={formatCurrency(item.median)} lowerBound={lowerBound} /></b><small><ValueDisplay value={formatMultiple(item.median / initialInvestment)} lowerBound={lowerBound} /></small><span className={item.annualizedMedian >= 0 ? 'positive' : 'negative'}><ValueDisplay value={`${percent(item.annualizedMedian)} לשנה`} lowerBound={lowerBound} /></span></div>
+    <div className="metric-main"><small>שווי חציוני</small><b><ValueDisplay value={formatCurrency(item.median)} lowerBound={lowerBound} /></b><small><ValueDisplay value={item.median > 0 && item.median / initialInvestment < 1e-307 ? '<1e-307×' : formatMultiple(item.median / initialInvestment)} lowerBound={lowerBound} /></small><span className={item.annualizedMedian >= 0 ? 'positive' : 'negative'}><ValueDisplay value={`${percent(item.annualizedMedian)} לשנה`} lowerBound={lowerBound} /></span></div>
     <div className="metric-details"><span><small>ממוצע</small><b><ValueDisplay value={formatCurrency(item.mean)} lowerBound={lowerBound} /></b></span><span><small>מחיקה מלאה</small><b className={item.wipeoutRate > .1 ? 'negative' : ''}>{percent(item.wipeoutRate)}</b></span></div>
     <WipeoutSamplingNote events={item.wipedOutCount} paths={paths} />
     {!lowerBound && item.median === 0 ? <p className="gap-unavailable">יחס ממוצע–חציון אינו מוגדר כשהחציון אפס</p> : lowerBound ? <p className="gap-unavailable">פער ממוצע–חציון אינו זמין עקב החריגה</p> : <><div className="gap-bar"><span style={{ width: `${Math.min(100, Number.isFinite(gap) ? gap * 16 : 100)}%` }} /></div><p>פער ממוצע–חציון {Number.isFinite(gap) ? `פי ${formatNumber(gap)}` : 'קיצוני'}</p></>}

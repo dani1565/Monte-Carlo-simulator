@@ -392,27 +392,34 @@ test('marks stale results until recovery and resets a shared URL', async ({ page
   await expect(page.locator('#paths')).toHaveValue('2000')
 })
 
-test('manual run cancels the queued automatic run', async ({ page }) => {
+test('הרצה ידנית מבטלת את ההרצה האוטומטית הממתינה', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
   await page.addInitScript(() => {
     window.Worker = class extends Worker {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options)
-        document.title += '!'
+        document.body.dataset.starts = String(Number(document.body.dataset.starts ?? 0) + 1)
       }
     }
   })
   await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1' }))
+  await expect(page.locator('#paths')).toHaveValue('100')
+  await page.clock.fastForward(500)
   await expect(page.locator('.metric-card')).toHaveCount(3)
   await page.locator('#paths').fill('150')
   await page.locator('.run-button').evaluate((button) => (button as HTMLButtonElement).click())
   await expect(page.locator('.section-title')).toContainText('150 מסלולים')
-  await page.waitForTimeout(550)
-  expect(await page.title()).toMatch(/[^!]!!$/)
+  await page.clock.fastForward(500)
+  await expect(page.locator('body')).toHaveAttribute('data-starts', '2')
 })
 
 test('warns on an incomplete shared link instead of silently using defaults', async ({ page }) => {
   await page.goto('/?' + sharedScenario({ annualDrift: '' }))
-  await expect(page.getByText(/הקישור מכיל פרמטרים לא תקינים/)).toBeVisible()
+  const warning = page.getByText(/הקישור מכיל פרמטרים לא תקינים/)
+  await expect(warning).toBeVisible()
+  await page.locator('#paths').fill('100')
+  await expect(warning).toHaveCount(0)
 })
 
 test('distinguishes small probabilities and balances from zero', async ({ page }) => {
@@ -452,7 +459,10 @@ test('warns when a shared link is missing its leverage list', async ({ page }) =
   const query = sharedScenario()
   query.delete('leverages')
   await page.goto('/?' + query)
-  await expect(page.getByText(/הקישור מכיל פרמטרים לא תקינים/)).toBeVisible()
+  const warning = page.getByText(/הקישור מכיל פרמטרים לא תקינים/)
+  await expect(warning).toBeVisible()
+  await page.locator('#paths').fill('100')
+  await expect(warning).toHaveCount(0)
 })
 
 test('keeps seven-digit amounts within a 320px screen', async ({ page }) => {
@@ -463,4 +473,12 @@ test('keeps seven-digit amounts within a 320px screen', async ({ page }) => {
   }))
   await expect(page.locator('.tail-panels')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('מציג מאה מסלולים ללא מחיקה גם כשיתרה אחת זעירה', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '100', initialInvestment: '100',
+    leverages: '1,2', annualDrift: '-0.967', annualVolatility: '0.25', degreesOfFreedom: '100' }))
+  await expect(page.locator('.metric-card')).toHaveCount(2)
+  await expect(page.locator('.metric-card').last().locator('.metric-main b')).toContainText('פחות מאגורה')
+  await expect(page.locator('.wipeout-sampling-note').last()).toContainText(/0 מתוך 100/)
 })

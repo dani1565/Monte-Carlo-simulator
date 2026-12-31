@@ -125,9 +125,9 @@ export function DistributionChart({ results, selected, initialInvestment }: Char
     ctx.fillText('מחיקה', pad.right + zeroWidth / 2, height - 18)
     if (bins.length) {
       ctx.textAlign = 'left'
-      ctx.fillText(formatMultiple(toInvestmentMultiple(bins[0].from, initialInvestment)), pad.right + zeroWidth, height - 18)
+      ctx.fillText(formatBoundary(bins[0].from, initialInvestment), pad.right + zeroWidth, height - 18)
       ctx.textAlign = 'right'
-      ctx.fillText(formatMultiple(toInvestmentMultiple(bins.at(-1)!.to, initialInvestment)), width - pad.left, height - 18)
+      ctx.fillText(formatBoundary(bins.at(-1)!.to, initialInvestment), width - pad.left, height - 18)
     }
   }, [results, selected, initialInvestment, ref, size])
   return <canvas ref={ref} className="chart-canvas histogram" aria-label="התפלגות השווי הסופי" />
@@ -138,6 +138,11 @@ function drawLine(ctx: CanvasRenderingContext2D, points: number[][], color: stri
   ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = width
   points.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y))
   ctx.stroke(); ctx.setLineDash([])
+}
+
+function formatBoundary(value: number, initialInvestment: number) {
+  const multiple = toInvestmentMultiple(value, initialInvestment)
+  return value > 0 && multiple < 1e-307 ? '<1e-307×' : formatMultiple(multiple)
 }
 
 function formatMultiple(value: number) {
