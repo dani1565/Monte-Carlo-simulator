@@ -15,10 +15,11 @@ import {
 import type { StatisticalWarningLevel } from './simulation/statisticalReliability'
 import type { SimulationParams, SimulationResult } from './simulation/types'
 import { validateSimulationParams } from './simulation/validation'
-import { decodeParams, encodeParams, safeBrowserLoad, safeBrowserSave } from './state/parameterStorage'
+import { decodeParams, encodeParams, hasInvalidScenario, safeBrowserLoad, safeBrowserSave } from './state/parameterStorage'
 
 export default function App() {
   const [params, setParams] = useState(loadInitialParams)
+  const [invalidLink, setInvalidLink] = useState(() => hasInvalidScenario(window.location.search))
   const [drafts, setDrafts] = useState(() => paramsToDrafts(params))
   const [result, setResult] = useState<SimulationResult | null>(null)
   const [progress, setProgress] = useState(0)
@@ -26,6 +27,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [shareFeedback, setShareFeedback] = useState('')
   const [selectedLeverage, setSelectedLeverage] = useState(3)
+  const timerRef = useRef<number | undefined>(undefined)
   const workerRef = useRef<Worker | null>(null)
 
   const validationErrors = useMemo(() => validateSimulationParams(params), [params])
@@ -33,30 +35,51 @@ export default function App() {
 
   const runSimulation = useCallback(() => {
     if (hasValidationErrors) return
+    window.clearTimeout(timerRef.current)
     workerRef.current?.terminate()
-    const worker = new Worker(new URL('./simulation/simulation.worker.ts', import.meta.url), { type: 'module' })
-    workerRef.current = worker
-    setRunning(true); setProgress(0); setError('')
-    worker.onmessage = (event) => {
-      if (event.data.type === 'progress') setProgress(event.data.progress)
-      if (event.data.type === 'result') {
-        setResult(event.data.result); setRunning(false); setProgress(1)
-      }
+    workerRef.current = null
+    setRunning(true)
+    setProgress(0)
+    setError('')
+    const finish = (message = '') => {
+      workerRef.current?.terminate()
+      workerRef.current = null
+      setRunning(false)
+      setError(message)
     }
-    worker.onerror = () => { setError('החישוב הופסק באופן בלתי צפוי. נסו שוב.'); setRunning(false) }
-    worker.postMessage(params)
+    const failure = 'החישוב נכשל. נסו להריץ שוב או להקטין את מספר המסלולים.'
+    try {
+      const worker = new Worker(new URL('./simulation/simulation.worker.ts', import.meta.url), { type: 'module' })
+      workerRef.current = worker
+      worker.onmessage = ({ data }) => {
+        if (workerRef.current !== worker) return
+        if (data.type === 'progress') setProgress(data.progress)
+        if (data.type === 'error') finish(data.message)
+        if (data.type === 'result') {
+          setResult(data.result)
+          setProgress(1)
+          finish()
+        }
+      }
+      worker.onerror = worker.onmessageerror = () => {
+        if (workerRef.current === worker) finish(failure)
+      }
+      worker.postMessage(params)
+    } catch {
+      finish(failure)
+    }
   }, [hasValidationErrors, params])
 
   useEffect(() => {
-    if (hasValidationErrors) {
-      workerRef.current?.terminate()
-      setRunning(false)
-      return
-    }
-    const timer = window.setTimeout(runSimulation, 450)
+    setRunning(false)
+    setError('')
+    setShareFeedback('')
+    if (hasValidationErrors) return
+    timerRef.current = window.setTimeout(runSimulation, 450)
     return () => {
-      window.clearTimeout(timer)
+      window.clearTimeout(timerRef.current)
       workerRef.current?.terminate()
+      workerRef.current = null
     }
   }, [hasValidationErrors, runSimulation])
 
@@ -65,9 +88,10 @@ export default function App() {
   }, [hasValidationErrors, params])
 
   useEffect(() => {
-    if (params.leverages.length && !params.leverages.includes(selectedLeverage)) setSelectedLeverage(params.leverages[0])
-  }, [params.leverages, selectedLeverage])
+    if (result && !result.params.leverages.includes(selectedLeverage)) setSelectedLeverage(result.params.leverages[0])
+  }, [result, selectedLeverage])
 
+  const stale = result && (hasValidationErrors || encodeParams(result.params) !== encodeParams(params))
   const selectedResult = result?.results.find((item) => item.leverage === selectedLeverage) ?? result?.results[0]
   const affectedResults = result?.results.filter((item) => item.valueLimitExceededCount > 0) ?? []
   const computeLabel = params.paths <= 5_000 ? 'חישוב קל' : params.paths <= 10_000 ? 'חישוב בינוני' : 'חישוב כבד'
@@ -83,23 +107,25 @@ export default function App() {
   const insight = useMemo(() => {
     if (!selectedResult) return ''
     if (selectedResult.valueLimitExceededCount > 0) return `במינוף ${selectedResult.leverage}×, ${selectedResult.valueLimitExceededCount.toLocaleString('he-IL')} מסלולים עברו את תקרת החישוב. לכן מדדי השווי המסומנים הם חסמים תחתונים, ולא מוצג פער בין הממוצע לחציון.`
-    const gap = selectedResult.median > 0 ? selectedResult.mean / selectedResult.median : Infinity
+    const gap = selectedResult.meanMedianRatio ?? (selectedResult.median > 0 ? selectedResult.mean / selectedResult.median : Infinity)
     if (selectedResult.wipeoutRate > .25) return `במינוף ${selectedResult.leverage}×, ${percent(selectedResult.wipeoutRate)} מהמסלולים הגיעו לאפס. הממוצע אינו מספר את הסיפור של המשקיע הטיפוסי.`
     if (gap > 2) return `הממוצע גבוה פי ${formatNumber(gap)} מהחציון — מעט תוצאות חריגות מושכות אותו כלפי מעלה.`
     return `בתרחיש הזה הפער בין הממוצע לחציון מתון יחסית, אך הזנב השלילי עדיין ראוי לתשומת לב.`
   }, [selectedResult])
 
   const updateNumber = (key: Exclude<keyof SimulationParams, 'leverages'>, raw: string, scale = 1) => {
+    setInvalidLink(false)
     setDrafts((current) => ({ ...current, [key]: raw }))
     const value = raw.trim() === '' ? Number.NaN : Number(raw) / scale
     setParams((current) => ({ ...current, [key]: value }))
   }
   const updateLeverages = (raw: string) => {
+    setInvalidLink(false)
     setDrafts((current) => ({ ...current, leverages: raw }))
     const values = raw.trim() === '' ? [] : raw.split(',').map((value) => Number(value.trim()))
     setParams((current) => ({ ...current, leverages: values }))
   }
-  const replaceParams = (next: SimulationParams) => { setParams(next); setDrafts(paramsToDrafts(next)) }
+  const replaceParams = (next: SimulationParams) => { setInvalidLink(false); setParams(next); setDrafts(paramsToDrafts(next)) }
   const shareScenario = async () => {
     if (hasValidationErrors) return
     const url = new URL(window.location.href)
@@ -118,7 +144,7 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand-group"><div className="brand-mark">מ</div><div><h1>מבחן המינוף</h1><p>מעבדת סיכון ממונף</p></div></div>
-        <div className={`status-pill${running ? ' status-pill--running' : ''}`}><span className={running ? 'pulse' : ''} />{running ? `מחשב · ${Math.round(progress * 100)}%` : 'המודל מוכן'}</div>
+        <div className={`status-pill${running ? ' status-pill--running' : ''}`}><span className={running ? 'pulse' : ''} />{running ? `מחשב · ${Math.round(progress * 100)}%` : hasValidationErrors ? 'בדקו את הפרמטרים' : error ? 'החישוב נכשל' : 'המודל מוכן'}</div>
       </header>
 
       <section className="hero">
@@ -135,7 +161,12 @@ export default function App() {
 
       <div className="workspace">
         <aside className="controls">
-          <div className="panel-heading"><div><p className="eyebrow">הנחות המודל</p><h3>פרמטרים</h3></div><div className="parameter-actions"><button className="text-button" onClick={shareScenario} disabled={hasValidationErrors}>שיתוף</button><button className="text-button" onClick={() => replaceParams(DEFAULT_SIMULATION_PARAMS)}>איפוס</button></div></div>
+          <div className="panel-heading"><div><p className="eyebrow">הנחות המודל</p><h3>פרמטרים</h3></div><div className="parameter-actions"><button className="text-button" onClick={shareScenario} disabled={hasValidationErrors}>שיתוף</button><button className="text-button" onClick={() => {
+            window.history.replaceState(null, '', window.location.pathname + window.location.hash)
+            replaceParams(DEFAULT_SIMULATION_PARAMS)
+          }}>איפוס</button></div></div>
+          {invalidLink &&
+            <p className="field-advisory" role="alert">הקישור מכיל פרמטרים לא תקינים. נטענו הגדרות שמורות או ברירות מחדל.</p>}
           {shareFeedback && <p className="share-feedback" role="status">{shareFeedback}</p>}
           <fieldset className="parameter-section">
             <legend>הגדרות בסיסיות</legend>
@@ -148,7 +179,7 @@ export default function App() {
           </fieldset>
           <fieldset className="parameter-section advanced">
             <legend>הגדרות מתקדמות</legend>
-            <ParameterField id="degreesOfFreedom" label="עובי הזנבות" description={`${tailLabel(params.degreesOfFreedom)}. פחות דרגות חופש פירושן יותר אירועים חריגים (ברבורים שחורים).`} details={PARAMETER_HELP.degreesOfFreedom.details} unit="df" value={drafts.degreesOfFreedom} {...PARAMETER_LIMITS.degreesOfFreedom} range advisory={dfAdvisory} advisoryTone={dfWarningLevel ?? undefined} error={validationErrors.degreesOfFreedom} onChange={(value) => updateNumber('degreesOfFreedom', value)} />
+            <ParameterField id="degreesOfFreedom" label="עובי הזנבות" description={`${tailLabel(params.degreesOfFreedom)}. פחות דרגות חופש נותנות זנבות כבדים יותר, אך הסיכוי לחצות סף הפסד מסוים לא בהכרח גדל.`} details={PARAMETER_HELP.degreesOfFreedom.details} unit="df" value={drafts.degreesOfFreedom} {...PARAMETER_LIMITS.degreesOfFreedom} range advisory={dfAdvisory} advisoryTone={dfWarningLevel ?? undefined} error={validationErrors.degreesOfFreedom} onChange={(value) => updateNumber('degreesOfFreedom', value)} />
             <ParameterField id="cvarPercentile" label="זנב CVaR" description="קובע איזה אחוז מהתרחישים הגרועים ייכלל בממוצע." details={PARAMETER_HELP.cvarPercentile.details} unit="%" value={drafts.cvarPercentile} min={1} max={25} step={1} range error={validationErrors.cvarPercentile} onChange={(value) => updateNumber('cvarPercentile', value, 100)} />
             <ParameterField id="positiveTailPercentile" label="זנב חיובי" description="קובע איזה אחוז מהתרחישים הטובים ייכלל בממוצע." details={PARAMETER_HELP.positiveTailPercentile.details} unit="%" value={drafts.positiveTailPercentile} min={1} max={25} step={1} range error={validationErrors.positiveTailPercentile} onChange={(value) => updateNumber('positiveTailPercentile', value, 100)} />
             <ParameterField id="seed" label="זרע אקראי (seed)" description="seed קבוע משחזר את אותה סדרת תרחישים; seed חדש יוצר סדרה חדשה." details={PARAMETER_HELP.seed.details} unit="seed" value={drafts.seed} {...PARAMETER_LIMITS.seed} error={validationErrors.seed} action={{ label: 'הגרל seed אקראי', icon: '↻', onClick: () => updateNumber('seed', String(Math.floor(Math.random() * 1_000_000))) }} onChange={(value) => updateNumber('seed', value)} />
@@ -163,6 +194,7 @@ export default function App() {
 
         <section className="dashboard" aria-live="polite">
           <div className="section-title"><div><p className="eyebrow">תמונת מצב</p><h3>מה קרה לכסף?</h3></div>{result && <span>{result.params.paths.toLocaleString('he-IL')} מסלולים · {result.params.years} שנים · {(result.durationMs / 1000).toFixed(1)} שנ׳</span>}</div>
+          {stale && <p className="results-status field-advisory" role="status">מוצגות תוצאות ההרצה האחרונה שהושלמה. הפרמטרים הנוכחיים שונים.</p>}
           {result ? <>
             {affectedResults.length > 0 && <section className="value-limit-warning" role="alert" aria-label="חריגה מתקרת החישוב">
               <div><strong>חלק ממסלולי הסימולציה חצו את רף החישוב העליון — {formatPortfolioValueLimit(result.portfolioValueLimit)}</strong><p>לכן תוצאות השווי ברמות המינוף המסומנות אינן מלאות: הערכים בפועל עשויים להיות גבוהים יותר, והם מוצגים כחסם תחתון (≥). שיעור המחיקה אינו מושפע.</p></div>
@@ -171,7 +203,7 @@ export default function App() {
             <div className="metric-grid">{result.results.map((item) => <MetricCard key={item.leverage} item={item} initialInvestment={result.params.initialInvestment} paths={result.params.paths} active={selectedLeverage === item.leverage} onClick={() => setSelectedLeverage(item.leverage)} />)}</div>
             <div className="insight"><span>!</span><div><strong>המספר שכדאי לראות</strong><p>{insight}</p></div></div>
             <div className="chart-panel">
-              <ChartHeader title="מסלולי עושר לאורך זמן" subtitle="סקאלה לוגריתמית · הרצועה מציגה את 50% האמצעיים" results={result.results} selected={selectedLeverage} onSelect={setSelectedLeverage} />
+              <ChartHeader title="מסלולי עושר לאורך זמן" subtitle="סולם לוגריתמי דחוס הכולל אפס · הרצועה מציגה את 50% האמצעיים" results={result.results} selected={selectedLeverage} onSelect={setSelectedLeverage} />
               <PathChart results={result.results} selected={selectedLeverage} initialInvestment={result.params.initialInvestment} />
               <div className="chart-legend"><span><i className="solid" />חציון</span><span><i className="dashed" />ממוצע</span><span><i className="ruined" />מסלול שנמחק</span></div>
             </div>
@@ -180,10 +212,10 @@ export default function App() {
               <DistributionChart results={result.results} selected={selectedLeverage} initialInvestment={result.params.initialInvestment} />
             </div>
             {selectedResult && <div className="tail-panels">
-              <div className="tail-panel"><div><p className="eyebrow">התרחיש הרע</p><h3>אם נופלים לזנב, כמה כואב?</h3><p>ב־{result.params.cvarPercentile * 100}% התרחישים הגרועים, השווי הסופי הממוצע הוא <b><ValueDisplay value={formatCurrency(selectedResult.cvar)} lowerBound={selectedResult.valueLimitExceededCount > 0} /></b> (<ValueDisplay value={formatMultiple(selectedResult.cvar / result.params.initialInvestment)} lowerBound={selectedResult.valueLimitExceededCount > 0} />).</p><TailSamplingNote paths={result.params.paths} percentile={result.params.cvarPercentile} /></div><div className="tail-number"><ValueDisplay value={formatCurrency(selectedResult.cvar)} lowerBound={selectedResult.valueLimitExceededCount > 0} /><small>CVaR</small></div></div>
-              <div className="tail-panel positive-tail"><div><p className="eyebrow">התרחיש הטוב</p><h3>מה קורה בזנב החיובי?</h3><p>ב־{result.params.positiveTailPercentile * 100}% התרחישים הטובים ביותר, השווי הסופי הממוצע הוא <b><ValueDisplay value={formatCurrency(selectedResult.positiveTailAverage)} lowerBound={selectedResult.valueLimitExceededCount > 0} /></b> (<ValueDisplay value={formatMultiple(selectedResult.positiveTailAverage / result.params.initialInvestment)} lowerBound={selectedResult.valueLimitExceededCount > 0} />).</p><TailSamplingNote paths={result.params.paths} percentile={result.params.positiveTailPercentile} /></div><div className="tail-number"><ValueDisplay value={formatCurrency(selectedResult.positiveTailAverage)} lowerBound={selectedResult.valueLimitExceededCount > 0} /><small>ממוצע זנב חיובי</small></div></div>
+              <div className="tail-panel"><div><p className="eyebrow">התרחיש הרע</p><h3>אם נופלים לזנב, כמה כואב?</h3><p>ב־{percentageInput(result.params.cvarPercentile)}% התרחישים הגרועים, השווי הסופי הממוצע הוא <b><ValueDisplay value={formatCurrency(selectedResult.cvar)} lowerBound={selectedResult.valueLimitExceededCount > 0} /></b> (<ValueDisplay value={formatMultiple(selectedResult.cvar / result.params.initialInvestment)} lowerBound={selectedResult.valueLimitExceededCount > 0} />).</p><TailSamplingNote paths={result.params.paths} percentile={result.params.cvarPercentile} /></div><div className="tail-number"><ValueDisplay value={formatCurrency(selectedResult.cvar)} lowerBound={selectedResult.valueLimitExceededCount > 0} /><small>CVaR</small></div></div>
+              <div className="tail-panel positive-tail"><div><p className="eyebrow">התרחיש הטוב</p><h3>מה קורה בזנב החיובי?</h3><p>ב־{percentageInput(result.params.positiveTailPercentile)}% התרחישים הטובים ביותר, השווי הסופי הממוצע הוא <b><ValueDisplay value={formatCurrency(selectedResult.positiveTailAverage)} lowerBound={selectedResult.valueLimitExceededCount > 0} /></b> (<ValueDisplay value={formatMultiple(selectedResult.positiveTailAverage / result.params.initialInvestment)} lowerBound={selectedResult.valueLimitExceededCount > 0} />).</p><TailSamplingNote paths={result.params.paths} percentile={result.params.positiveTailPercentile} /></div><div className="tail-number"><ValueDisplay value={formatCurrency(selectedResult.positiveTailAverage)} lowerBound={selectedResult.valueLimitExceededCount > 0} /><small>ממוצע זנב חיובי</small></div></div>
             </div>}
-          </> : <LoadingCards />}
+          </> : error || hasValidationErrors ? null : <LoadingCards />}
         </section>
       </div>
       <section id="legal-disclaimer" className="legal-disclaimer" role="note" aria-labelledby="legal-disclaimer-title">
@@ -224,7 +256,7 @@ const PARAMETER_HELP = {
   },
   degreesOfFreedom: {
     glossaryLabel: 'עובי הזנבות',
-    details: 'פרמטר טכני של התפלגות Student-t ששולט בתדירות של ימים קיצוניים. לדוגמה, 4.2 מייצר זנבות כבדים יותר מ־10; פחות דרגות חופש פירושן יותר ברבורים שחורים וסיכון גדול יותר למינוף. ליד df=2 השונות התיאורטית אמנם סופית, אך מדגם עלול להחמיץ את האירועים הנדירים שנושאים אותה. תשואת המדד היומית נעצרת ב־‎-100% לפני הכפלתה במינוף, כדי שלא לייצר תשואה פשוטה בלתי אפשרית.',
+    details: 'פרמטר טכני של התפלגות Student-t ששולט בתדירות של ימים קיצוניים. לדוגמה, 4.2 מייצר זנבות כבדים יותר מ־10; לאחר נרמול התנודתיות, גם הסיכוי למחיקה במינוף נתון יכול לרדת כשהזנבות נעשים כבדים יותר. ליד df=2 השונות התיאורטית אמנם סופית, אך מדגם עלול להחמיץ את האירועים הנדירים שנושאים אותה. תשואת המדד היומית נעצרת ב־‎-100% לפני הכפלתה במינוף, כדי שלא לייצר תשואה פשוטה בלתי אפשרית.',
   },
   cvarPercentile: {
     glossaryLabel: 'זנב CVaR',
@@ -254,14 +286,14 @@ function ParameterGlossary() {
 }
 
 function MetricCard({ item, initialInvestment, paths, active, onClick }: { item: SimulationResult['results'][number]; initialInvestment: number; paths: number; active: boolean; onClick: () => void }) {
-  const gap = item.median ? item.mean / item.median : Infinity
+  const gap = item.meanMedianRatio ?? (item.median ? item.mean / item.median : Infinity)
   const lowerBound = item.valueLimitExceededCount > 0
   return <button className={`metric-card ${active ? 'active' : ''}`} onClick={onClick} style={{ '--accent': leverageColor(item.leverage) } as React.CSSProperties}>
     <div className="metric-top"><strong>{item.leverage}×</strong>{lowerBound ? <span className="lower-bound-badge">חסם תחתון</span> : <span>מינוף יומי</span>}</div>
-    <div className="metric-main"><small>שווי חציוני</small><b><ValueDisplay value={formatCurrency(item.median)} lowerBound={lowerBound} /></b><small><ValueDisplay value={formatMultiple(item.median / initialInvestment)} lowerBound={lowerBound} /></small><span className={item.annualizedMedian >= 0 ? 'positive' : 'negative'}><ValueDisplay value={`${percent(item.annualizedMedian)} לשנה`} lowerBound={lowerBound} /></span></div>
+    <div className="metric-main"><small>שווי חציוני</small><b><ValueDisplay value={formatCurrency(item.median)} lowerBound={lowerBound} /></b><small><ValueDisplay value={item.median > 0 && item.median / initialInvestment < 1e-307 ? '<1e-307×' : formatMultiple(item.median / initialInvestment)} lowerBound={lowerBound} /></small><span className={item.annualizedMedian >= 0 ? 'positive' : 'negative'}><ValueDisplay value={`${percent(item.annualizedMedian)} לשנה`} lowerBound={lowerBound} /></span></div>
     <div className="metric-details"><span><small>ממוצע</small><b><ValueDisplay value={formatCurrency(item.mean)} lowerBound={lowerBound} /></b></span><span><small>מחיקה מלאה</small><b className={item.wipeoutRate > .1 ? 'negative' : ''}>{percent(item.wipeoutRate)}</b></span></div>
     <WipeoutSamplingNote events={item.wipedOutCount} paths={paths} />
-    {lowerBound ? <p className="gap-unavailable">פער ממוצע–חציון אינו זמין עקב החריגה</p> : <><div className="gap-bar"><span style={{ width: `${Math.min(100, Number.isFinite(gap) ? gap * 16 : 100)}%` }} /></div><p>פער ממוצע–חציון {Number.isFinite(gap) ? `פי ${formatNumber(gap)}` : 'קיצוני'}</p></>}
+    {!lowerBound && item.median === 0 ? <p className="gap-unavailable">יחס ממוצע–חציון אינו מוגדר כשהחציון אפס</p> : lowerBound ? <p className="gap-unavailable">פער ממוצע–חציון אינו זמין עקב החריגה</p> : <><div className="gap-bar"><span style={{ width: `${Math.min(100, Number.isFinite(gap) ? gap * 16 : 100)}%` }} /></div><p>פער ממוצע–חציון {Number.isFinite(gap) ? `פי ${formatNumber(gap)}` : 'קיצוני'}</p></>}
   </button>
 }
 
@@ -284,7 +316,7 @@ function WipeoutSamplingNote({ events, paths }: { events: number; paths: number 
     : warningLevel === 'moderate'
       ? ' אי־ודאות מוגברת בגלל מספר אירועים מוגבל.'
       : ''
-  return <p className={samplingNoteClass('wipeout-sampling-note', warningLevel)}>{events.toLocaleString('he-IL')} מתוך {paths.toLocaleString('he-IL')} מסלולים · רווח Wilson 95%: {statisticalPercent(interval.lower)}–{statisticalPercent(interval.upper)}.{warning}</p>
+  return <p className={samplingNoteClass('wipeout-sampling-note', warningLevel)}>{events.toLocaleString('he-IL')} מתוך {paths.toLocaleString('he-IL')} מסלולים · רווח Wilson 95%: {percent(interval.lower, 2)}–{percent(interval.upper, 2)}.{warning}</p>
 }
 
 function samplingNoteClass(base: string, warningLevel: StatisticalWarningLevel) {
@@ -306,18 +338,32 @@ function LoadingCards() { return <div className="loading-cards">{[1, 2, 3].map((
 function loadInitialParams(): SimulationParams {
   return decodeParams(window.location.search) ?? safeBrowserLoad(window) ?? DEFAULT_SIMULATION_PARAMS
 }
+function percentageInput(value: number) {
+  return String(Number((value * 100).toPrecision(15)))
+}
 function paramsToDrafts(params: SimulationParams) {
   return {
     initialInvestment: String(params.initialInvestment), years: String(params.years), paths: String(params.paths),
-    annualDrift: String(params.annualDrift * 100), annualVolatility: String(params.annualVolatility * 100),
+    annualDrift: percentageInput(params.annualDrift), annualVolatility: percentageInput(params.annualVolatility),
     leverages: params.leverages.join(', '), degreesOfFreedom: String(params.degreesOfFreedom),
-    cvarPercentile: String(params.cvarPercentile * 100), positiveTailPercentile: String(params.positiveTailPercentile * 100), seed: String(params.seed), tradingDays: String(params.tradingDays),
+    cvarPercentile: percentageInput(params.cvarPercentile), positiveTailPercentile: percentageInput(params.positiveTailPercentile), seed: String(params.seed), tradingDays: String(params.tradingDays),
   }
 }
-function percent(value: number) { return new Intl.NumberFormat('he-IL', { style: 'percent', maximumFractionDigits: 1 }).format(value) }
-function statisticalPercent(value: number) { return new Intl.NumberFormat('he-IL', { style: 'percent', maximumFractionDigits: 2 }).format(value) }
+function percent(value: number, digits = 1) {
+  const nearBoundary = (value > 0 && value < 0.001) || (value < 1 && value > 0.999)
+  return new Intl.NumberFormat('he-IL', { style: 'percent', maximumFractionDigits: nearBoundary ? 4 : digits }).format(value)
+}
 function formatNumber(value: number) { return new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(value) }
-function formatCurrency(value: number) { return new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: 0, notation: value >= 1e7 ? 'compact' : 'standard' }).format(value) }
+function formatCurrency(value: number) {
+  if (value > 0 && value < 0.01) return 'פחות מאגורה'
+  return new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: value > 0 && value < 1 ? 2 : 0, notation: value >= 1e7 ? 'compact' : 'standard' }).format(value)
+}
 function formatPortfolioValueLimit(value: number) { return value === 1e15 ? '10¹⁵ ₪' : formatCurrency(value) }
-function formatMultiple(value: number) { if (!Number.isFinite(value)) return 'חריג'; if (value >= 1e6) return `${formatNumber(value / 1e6)}M×`; if (value >= 1000) return `${formatNumber(value / 1000)}K×`; return `${formatNumber(value)}×` }
+function formatMultiple(value: number) {
+  if (!Number.isFinite(value)) return 'חריג'
+  if (value > 0 && value < 0.1) return value.toExponential(2) + '×'
+  if (value >= 1e6) return `${formatNumber(value / 1e6)}M×`
+  if (value >= 1000) return `${formatNumber(value / 1000)}K×`
+  return `${formatNumber(value)}×`
+}
 function tailLabel(df: number) { if (df <= 5) return 'זנבות שמנים מאוד'; if (df <= 10) return 'זנבות שמנים'; if (df <= 20) return 'זנבות מתונים'; return 'זנבות דקים' }

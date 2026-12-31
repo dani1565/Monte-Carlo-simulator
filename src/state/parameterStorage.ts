@@ -9,6 +9,11 @@ const PARAMETER_KEYS: (keyof SimulationParams)[] = [
 ]
 const REQUIRED_PARAMETER_KEYS = PARAMETER_KEYS.filter((key) => key !== 'positiveTailPercentile')
 
+export function hasInvalidScenario(search: string): boolean {
+  const query = new URLSearchParams(search)
+  return PARAMETER_KEYS.some((key) => query.has(key)) && !decodeParams(search)
+}
+
 export function encodeParams(params: SimulationParams): string {
   const query = new URLSearchParams()
   query.set('initialInvestment', String(params.initialInvestment))
@@ -28,10 +33,11 @@ export function encodeParams(params: SimulationParams): string {
 export function decodeParams(value: string): SimulationParams | null {
   if (!value) return null
   const query = new URLSearchParams(value.startsWith('?') ? value.slice(1) : value)
-  if (REQUIRED_PARAMETER_KEYS.some((key) => !query.has(key))) return null
+  if (REQUIRED_PARAMETER_KEYS.some((key) => !query.get(key)?.trim())) return null
+  if (PARAMETER_KEYS.some((key) => query.getAll(key).length > 1)) return null
   const params: SimulationParams = {
     initialInvestment: Number(query.get('initialInvestment')),
-    leverages: (query.get('leverages') ?? '').split(',').filter(Boolean).map(Number),
+    leverages: (query.get('leverages') ?? '').split(',').map(Number),
     years: Number(query.get('years')),
     paths: Number(query.get('paths')),
     annualDrift: Number(query.get('annualDrift')),

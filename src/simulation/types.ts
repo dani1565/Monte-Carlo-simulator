@@ -42,6 +42,7 @@ export interface LeverageResult {
   median: number
   cvar: number
   positiveTailAverage: number
+  meanMedianRatio?: number
   annualizedMedian: number
   percentiles: { p5: number; p25: number; p75: number; p95: number }
   timeline: TimePoint[]

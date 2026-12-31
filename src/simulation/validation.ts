@@ -18,7 +18,7 @@ export function validateSimulationParams(params: SimulationParams): ValidationEr
   if (!inRange(params.positiveTailPercentile, PARAMETER_LIMITS.positiveTailPercentile.min, PARAMETER_LIMITS.positiveTailPercentile.max)) errors.positiveTailPercentile = 'אחוז הזנב החיובי חייב להיות בין 1% ל־25%'
   if (!inRange(params.seed, PARAMETER_LIMITS.seed.min, PARAMETER_LIMITS.seed.max) || !Number.isInteger(params.seed)) errors.seed = 'ה־seed חייב להיות מספר שלם בין 0 ל־4,294,967,295'
   if (!inRange(params.tradingDays, PARAMETER_LIMITS.tradingDays.min, PARAMETER_LIMITS.tradingDays.max) || !Number.isInteger(params.tradingDays)) errors.tradingDays = 'מספר ימי המסחר חייב להיות מספר שלם בין 1 ל־366'
-  const validLeverages = params.leverages.length > 0 && params.leverages.every((value) => inRange(value, PARAMETER_LIMITS.leverage.min, PARAMETER_LIMITS.leverage.max))
+  const validLeverages = Array.isArray(params.leverages) && params.leverages.length > 0 && params.leverages.every((value) => inRange(value, PARAMETER_LIMITS.leverage.min, PARAMETER_LIMITS.leverage.max))
   if (!validLeverages || new Set(params.leverages).size !== params.leverages.length) errors.leverages = 'יש להזין לפחות רמת מינוף ייחודית אחת בין 0.1 ל־20'
   return errors
 }

@@ -81,7 +81,7 @@ describe('מנוע הסימולציה', () => {
   it('משאיר תיק שנמחק באופן טבעי באפס', () => {
     const result = simulate({
       ...DEFAULT_SIMULATION_PARAMS,
-      leverages: [5], years: 1, paths: 100, annualDrift: -100, annualVolatility: 0,
+      leverages: [5], years: 1, paths: 100, annualDrift: -1, annualVolatility: 0,
       degreesOfFreedom: 5, cvarPercentile: 0.05, seed: 7,
     })
     expect(result.results[0].wipeoutRate).toBe(1)
@@ -144,4 +144,62 @@ describe('מנוע הסימולציה', () => {
     expect(result.results[1].valueLimitExceededRate).toBe(1)
     expect(result.results[1].median).toBe(1e15)
   })
+})
+
+it('records a first-day wipeout at the end of that trading day', () => {
+  const [r] = simulate({ ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 1,
+    tradingDays: 4, annualDrift: -1, annualVolatility: 0 }).results
+  expect(r.samples[0].wipeoutYear).toBe(0.25)
+})
+
+it('rejects invalid model inputs before entering the random sampler', () => {
+  expect(() => simulate({ ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 1, tradingDays: 1, degreesOfFreedom: 2 })).toThrow()
+})
+
+it('שומר על יתרה חיובית ועל התשואה השנתית גם מתחת לטווח הייצוג', () => {
+  const [result] = simulate({ ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 100, leverages: [1],
+    annualDrift: -0.99999, annualVolatility: 0, tradingDays: 1 }).results
+  expect(result.wipedOutCount).toBe(0)
+  expect(result.median).toBeGreaterThan(0)
+  expect(result.cvar).toBeGreaterThan(0)
+  expect(result.meanMedianRatio).toBe(1)
+  expect(result.annualizedMedian).toBeCloseTo(-0.99999, 12)
+  expect(result.histogram[0].count).toBe(100)
+})
+
+it('מאפשר התאוששות אחרי יתרה זעירה ומזהה מחיקה מאוחרת רק בגורם אפס', () => {
+  let draw = 0
+  const random = vi.spyOn(SeededRandom.prototype, 'studentT').mockImplementation(() => {
+    const day = Math.floor(draw++ / 2)
+    const change = day < 1100 ? -0.5 : day === 1100 && draw % 2 === 0 ? -1 : 1
+    return change * Math.sqrt(22) / Math.sqrt(0.5)
+  })
+  try {
+    const [result] = simulate({ ...DEFAULT_SIMULATION_PARAMS, initialInvestment: 1, paths: 2,
+      years: 100, tradingDays: 22, leverages: [1], degreesOfFreedom: 4,
+      annualDrift: 0, annualVolatility: 1 }).results
+    expect(result.samples[0].values.at(-1)).toBeCloseTo(1, 9)
+    expect(result.samples[1].wipeoutYear).toBe(50 + 1 / 22)
+    expect(result.wipedOutCount).toBe(1)
+  } finally {
+    random.mockRestore()
+  }
+})
+
+it('wipes out exactly at a 25% one-step loss with 4x leverage, but not just below it', () => {
+  const p = { ...DEFAULT_SIMULATION_PARAMS, paths: 100, years: 1, tradingDays: 1,
+    leverages: [4], annualVolatility: 0 }
+  expect(simulate({ ...p, annualDrift: -0.25 }).results[0].wipedOutCount).toBe(100)
+  expect(simulate({ ...p, annualDrift: -0.24999999999999997 }).results[0].wipedOutCount).toBe(0)
+})
+
+it('משלים מאה מסלולים כשיתרה חיובית אחת בלבד קטנה מהטווח הנורמלי', () => {
+  const [base, leveraged] = simulate({ ...DEFAULT_SIMULATION_PARAMS, initialInvestment: 100,
+    paths: 100, years: 100, leverages: [1, 2], annualDrift: -0.967,
+    annualVolatility: 0.25, degreesOfFreedom: 100, seed: 2026, tradingDays: 252 }).results
+  expect(base.wipedOutCount).toBe(0)
+  expect(leveraged.wipedOutCount).toBe(0)
+  expect(leveraged.samples[5].values.at(-1)).toBeGreaterThan(0)
+  expect(leveraged.samples[5].values.at(-1)).toBeLessThan(2 ** -1022)
+  expect(leveraged.histogram.reduce((sum, bin) => sum + bin.count, 0)).toBe(100)
 })

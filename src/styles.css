@@ -22,3 +22,11 @@ button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{o
 @media(max-width:1000px){.workspace{grid-template-columns:1fr}.controls{position:static}.preset-strip{grid-template-columns:1fr 1fr}.hero{align-items:start;flex-direction:column}.hero-copy{max-width:600px}.metric-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:600px){.hero{padding-top:38px}.preset-strip{grid-template-columns:1fr}.metric-grid,.glossary-grid,.tail-panels,.leverage-example{grid-template-columns:1fr}.workspace{padding-inline:14px}.hero,.preset-strip{padding-inline:14px}.simulation-tour,.parameter-reference,.legal-disclaimer{max-width:none;margin-inline:14px}.simulation-tour{padding:20px}.parameter-reference{padding-inline:20px}.tour-heading{align-items:start;flex-direction:column;gap:10px}.tour-heading h2{font-size:24px}.tour-progress{margin-top:17px}.tour-progress i{width:22px}.tour-step{min-height:430px;padding:18px}.tour-step h3{font-size:21px}.tour-step-content{font-size:13px}.tour-navigation button,.tour-navigation a{min-width:100px}.value-limit-warning{flex-direction:column;gap:8px}.value-limit-warning ul{flex-basis:auto}.chart-panel{padding:12px}.chart-header{align-items:start;flex-direction:column}.chart-canvas{height:270px}.tail-panel{align-items:start;gap:20px}.topbar{padding-inline:14px}footer{flex-direction:column;gap:5px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.chart-tabs { flex-wrap: wrap; max-width: 100%; }
+.results-status { margin-bottom: 12px; font-size: 13px; }
+
+/* Allow wide currency amounts to move below the explanation. */
+.tail-panel { min-width: 0; flex-wrap: wrap; gap: 14px; }
+.tail-panel > div:first-child { flex: 1 1 150px; min-width: 0; }
+.tail-number { max-width: 100%; font-size: clamp(22px, 6vw, 32px); }

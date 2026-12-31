@@ -41,3 +41,7 @@ describe('אימות פרמטרים', () => {
     expect(validateSimulationParams({ ...DEFAULT_SIMULATION_PARAMS, annualDrift: Number.NaN }).annualDrift).toBeTruthy()
   })
 })
+
+it('reports malformed leverage collections without crashing', () => {
+  expect(validateSimulationParams({ ...DEFAULT_SIMULATION_PARAMS, leverages: null as unknown as number[] }).leverages).toBeTruthy()
+})
