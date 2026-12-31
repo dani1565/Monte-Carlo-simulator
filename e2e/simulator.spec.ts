@@ -91,7 +91,7 @@ test('מסביר למשתמש מה הסימולציה עושה ומה משמעו
   const glossary = page.getByRole('group', { name: 'מה אומר כל פרמטר?' })
   await glossary.getByText('מה אומר כל פרמטר?', { exact: true }).focus()
   await page.keyboard.press('Enter')
-  for (const term of ['סכום התחלתי', 'טווח השקעה', 'מספר מסלולים', 'תשואה שנתית צפויה', 'תנודתיות שנתית', 'רמות מינוף', 'עובי הזנבות', 'זנב CVaR', 'זנב חיובי', 'זרע אקראי (seed)', 'ימי מסחר בשנה']) {
+  for (const term of ['סכום התחלתי', 'טווח השקעה', 'מספר מסלולים', 'תשואה שנתית צפויה', 'תנודתיות שנתית', 'רמות מינוף', 'עובי הזנבות', 'זנב CVaR', 'זנב חיובי', 'מחולל מספרים אקראיים', 'זרע אקראי (seed)', 'ימי מסחר בשנה']) {
     await expect(glossary.getByText(term, { exact: true })).toBeVisible()
   }
   await expect(glossary.getByText(/הסכום שממנו מתחיל כל מסלול/)).toBeVisible()
@@ -109,7 +109,7 @@ test('קושר לשדה כפתור בולט שמגריל seed חדש', async ({ 
   const seedField = page.locator('.parameter-field').filter({ has: input })
   const action = seedField.getByRole('button', { name: 'הגרל seed אקראי', exact: true })
 
-  await expect(seedField.locator('.field-description')).toHaveText('seed קבוע משחזר את אותה סדרת תרחישים; seed חדש יוצר סדרה חדשה.')
+  await expect(seedField.locator('.field-description')).toHaveText('באותו מחולל ובאותן הגדרות, אותו seed משחזר את אותם מסלולי שוק.')
   await expect(action).toBeVisible()
 
   const [fieldBox, actionBox] = await Promise.all([seedField.boundingBox(), action.boundingBox()])
@@ -485,4 +485,98 @@ test('מציג מאה מסלולים ללא מחיקה גם כשיתרה אחת 
   await expect(page.locator('.metric-card')).toHaveCount(2)
   await expect(page.locator('.metric-card').last().locator('.metric-main b')).toContainText('פחות מאגורה')
   await expect(page.locator('.wipeout-sampling-note').last()).toContainText(/0 מתוך 100/)
+})
+
+test('generator choice follows old links, edits, sharing, storage and reset', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (value: string) => { document.body.dataset.shared = value } },
+    })
+  })
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1' }))
+  const choice = page.locator('#generator')
+  await expect(choice).toHaveValue('xorshift32')
+  await expect(page.locator('.metric-card').first()).toBeVisible()
+
+  await choice.selectOption('xoshiro128ss-v1')
+  await page.locator('#seed').fill('0')
+  await page.getByRole('button', { name: 'שיתוף', exact: true }).click()
+  const shared = await page.locator('body').getAttribute('data-shared')
+  expect(shared).toContain('xoshiro128ss-v1')
+  await page.goto('/')
+  await expect(choice).toHaveValue('xoshiro128ss-v1')
+  await expect(page.locator('#seed')).toHaveValue('0')
+  await page.goto(shared!)
+  await expect(choice).toHaveValue('xoshiro128ss-v1')
+  await expect(page.locator('#seed')).toHaveValue('0')
+  await page.goto('/?' + sharedScenario({ paths: '100', years: '1', tradingDays: '1' }))
+  await page.getByRole('button', { name: 'איפוס', exact: true }).click()
+  await expect(choice).toHaveValue('xoshiro128ss-v1')
+})
+
+test('תרחיש כבד ממתין ללחיצה בכל טעינה ועריכה ומבטל עבודה קודמת', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+  await page.addInitScript(() => {
+    let starts = 0
+    let stops = 0
+    window.Worker = class {
+      postMessage() { document.body.dataset.starts = String(++starts) }
+      terminate() { document.body.dataset.stopped = String(++stops) }
+    } as unknown as typeof Worker
+  })
+  await page.goto('/?' + sharedScenario({ paths: '100000', years: '10' }))
+  const note = page.locator('.manual-run-note')
+  const button = page.locator('.run-button')
+  const body = page.locator('body')
+  await page.clock.fastForward(500)
+  expect(await body.getAttribute('data-starts')).toBeNull()
+  await expect(note).toBeVisible()
+  await expect(note).toContainText('בגרסת התאימות', { timeout: 1000 })
+  await expect(button).toBeEnabled()
+  await expect(page.locator('.loading-cards')).toHaveCount(0)
+  await page.goto('/')
+  await expect(page.locator('#paths')).toHaveValue('100000')
+  await page.clock.fastForward(500)
+  expect(await body.getAttribute('data-starts')).toBeNull()
+  await button.click()
+  await expect(body).toHaveAttribute('data-starts', '1')
+  await page.locator('#years').fill('12')
+  await expect(body).toHaveAttribute('data-stopped', '1')
+  await expect(note).toBeVisible()
+  await page.clock.fastForward(500)
+  await expect(body).toHaveAttribute('data-starts', '1')
+  await button.click()
+  await expect(body).toHaveAttribute('data-starts', '2')
+  await page.locator('#paths').fill('100')
+  await expect(note).toHaveCount(0)
+  await expect(body).toHaveAttribute('data-stopped', '2')
+  await page.clock.fastForward(500)
+  await expect(body).toHaveAttribute('data-starts', '3')
+  await page.locator('#paths').fill('100000')
+  await expect(body).toHaveAttribute('data-stopped', '3')
+  await expect(note).toBeVisible()
+  await page.clock.fastForward(500)
+  await expect(body).toHaveAttribute('data-starts', '3')
+})
+
+test('עריכת המחולל מסירה את אזהרת הקישור הפגום', async ({ page }) => {
+  await page.goto('/?' + sharedScenario({ generator: 'invalid' }))
+  const warning = page.getByText(/הקישור מכיל פרמטרים לא תקינים/)
+  await expect(warning).toBeVisible()
+  await page.locator('#generator').selectOption('xorshift32')
+  await expect(warning).toHaveCount(0)
+})
+
+test('מעבר מעומס ידני לאוטומטי מפעיל עובד אמיתי פעם אחת ומציג את התוצאה המעודכנת', async ({ page }) => {
+  const workers: string[] = []
+  page.on('worker', (worker) => workers.push(worker.url()))
+  await page.goto('/?' + sharedScenario({ paths: '10000', years: '10', generator: 'xoshiro128ss-v1' }))
+  await expect(page.locator('.manual-run-note')).toBeVisible()
+  await page.locator('#paths').fill('100')
+  await expect(page.locator('.manual-run-note')).toHaveCount(0)
+  await expect(page.locator('.section-title')).toContainText('100 מסלולים')
+  await expect(page.locator('.metric-card')).toHaveCount(3)
+  await expect(page.locator('.results-status')).toHaveCount(0)
+  expect(workers).toHaveLength(1)
 })

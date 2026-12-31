@@ -1,13 +1,18 @@
 import { PARAMETER_LIMITS } from './defaults'
-import type { SimulationParams } from './types'
+import type { GeneratorVersion, SimulationParams } from './types'
 
 export type ValidationErrors = Partial<Record<keyof SimulationParams, string>>
 
 const finite = (value: number) => Number.isFinite(value)
 const inRange = (value: number, min: number, max: number) => finite(value) && value >= min && value <= max
 
+export function isGenerator(value: unknown): value is GeneratorVersion {
+  return value === 'xorshift32' || value === 'xoshiro128ss-v1'
+}
+
 export function validateSimulationParams(params: SimulationParams): ValidationErrors {
   const errors: ValidationErrors = {}
+  if (!isGenerator(params.generator)) errors.generator = 'גרסת מחולל לא מוכרת'
   if (!inRange(params.initialInvestment, PARAMETER_LIMITS.initialInvestment.min, PARAMETER_LIMITS.initialInvestment.max)) errors.initialInvestment = 'הסכום ההתחלתי חייב להיות בין 1 ל־1,000,000,000'
   if (!inRange(params.years, PARAMETER_LIMITS.years.min, PARAMETER_LIMITS.years.max) || !Number.isInteger(params.years)) errors.years = 'מספר השנים חייב להיות מספר שלם בין 1 ל־100'
   if (!inRange(params.paths, PARAMETER_LIMITS.paths.min, PARAMETER_LIMITS.paths.max) || !Number.isInteger(params.paths)) errors.paths = 'מספר המסלולים חייב להיות מספר שלם בין 100 ל־100,000'

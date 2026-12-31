@@ -196,7 +196,7 @@ it('wipes out exactly at a 25% one-step loss with 4x leverage, but not just belo
 it('משלים מאה מסלולים כשיתרה חיובית אחת בלבד קטנה מהטווח הנורמלי', () => {
   const [base, leveraged] = simulate({ ...DEFAULT_SIMULATION_PARAMS, initialInvestment: 100,
     paths: 100, years: 100, leverages: [1, 2], annualDrift: -0.967,
-    annualVolatility: 0.25, degreesOfFreedom: 100, seed: 2026, tradingDays: 252 }).results
+    annualVolatility: 0.25, degreesOfFreedom: 100, generator: 'xorshift32', seed: 2026, tradingDays: 252 }).results
   expect(base.wipedOutCount).toBe(0)
   expect(leveraged.wipedOutCount).toBe(0)
   expect(leveraged.samples[5].values.at(-1)).toBeGreaterThan(0)

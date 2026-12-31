@@ -6,6 +6,8 @@ import { expectedShortfall, expectedUpside, mean, percentile } from '../src/simu
 import type { Preset } from '../src/presets.ts'
 import { presets } from '../src/presets.ts'
 
+// Reproduce the dated study independently of the current UI default.
+const STUDY_GENERATOR = 'xorshift32'
 const STUDY_VERSION = '2026-08-31-v1'
 const SHOCK_DEGREES_OF_FREEDOM = [2.01, 2.1, 2.5, 3, 4.2, 5, 10]
 const PORTFOLIO_DEGREES_OF_FREEDOM = [2.01, 2.1, 2.5, 3, 4.2, 5]
@@ -85,7 +87,7 @@ function normalizedStudentT(random: SeededRandom, degreesOfFreedom: number): num
 function runShockConvergenceStudy() {
   return SHOCK_DEGREES_OF_FREEDOM.flatMap((degreesOfFreedom) => SHOCK_SAMPLE_SIZES.map((sampleSize) => {
     const perSeed = SHOCK_SEEDS.map((seed) => {
-      const random = new SeededRandom(seed)
+      const random = new SeededRandom(seed, STUDY_GENERATOR)
       const shocks = Array.from({ length: sampleSize }, () => normalizedStudentT(random, degreesOfFreedom))
       return { seed, ...metrics(shocks) }
     })
@@ -111,7 +113,7 @@ function simulateNestedFinalValues(degreesOfFreedom: number, seed: number): Floa
   const dailyDrift = Math.expm1(Math.log1p(annualDrift) / tradingDays)
   const dailyVolatility = annualVolatility / Math.sqrt(tradingDays)
   const tailScale = Math.sqrt((degreesOfFreedom - 2) / degreesOfFreedom)
-  const random = new SeededRandom(seed)
+  const random = new SeededRandom(seed, STUDY_GENERATOR)
   const values = new Float64Array(paths).fill(1)
 
   for (let day = 0; day < years * tradingDays; day += 1) {
@@ -280,7 +282,7 @@ function binomialProbabilityAtMost(maximum: number, sampleSize: number, probabil
 
 function runRareEventStudy() {
   return presets.flatMap((preset) => {
-    const observed = simulate({ ...DEFAULT_SIMULATION_PARAMS, ...preset.values }).results
+    const observed = simulate({ ...DEFAULT_SIMULATION_PARAMS, generator: STUDY_GENERATOR, ...preset.values }).results
     return DEFAULT_SIMULATION_PARAMS.leverages.map((leverage, leverageIndex) => {
       const probability = wipeoutProbability(preset, leverage)
       const observedCount = observed[leverageIndex].wipedOutCount
@@ -317,7 +319,7 @@ function verifyResearchRunnerParity() {
   const paths = SAMPLE_SIZES.at(-1) ?? 0
   const nested = finalValueMetrics(simulateNestedFinalValues(degreesOfFreedom, seed), paths)
   const engine = simulate({
-    ...DEFAULT_SIMULATION_PARAMS,
+    ...DEFAULT_SIMULATION_PARAMS, generator: STUDY_GENERATOR,
     initialInvestment: 1,
     leverages: [3],
     years: 5,

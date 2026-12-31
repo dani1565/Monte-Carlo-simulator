@@ -1,4 +1,6 @@
+export type GeneratorVersion = 'xorshift32' | 'xoshiro128ss-v1'
 export interface SimulationParams {
+  generator: GeneratorVersion
   initialInvestment: number
   leverages: number[]
   years: number

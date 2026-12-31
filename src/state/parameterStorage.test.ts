@@ -60,3 +60,22 @@ it.each([['annualDrift', ' '], ['seed', ''], ['leverages', '1,,3']])('rejects in
 it('rejects ambiguous duplicate parameters', () => {
   expect(decodeParams(encodeParams(DEFAULT_SIMULATION_PARAMS) + '&seed=3')).toBeNull()
 })
+
+it('migrates old links and storage without changing their seed or tail settings', () => {
+  const query = new URLSearchParams(encodeParams(DEFAULT_SIMULATION_PARAMS))
+  query.delete('generator')
+  query.delete('positiveTailPercentile')
+  query.set('seed', '0')
+  const expected = { ...DEFAULT_SIMULATION_PARAMS, seed: 0, generator: 'xorshift32' as const }
+  expect(decodeParams(query.toString())).toEqual(expected)
+  expect(decodeParams(encodeParams(expected))).toEqual(expected)
+  const storage = new MemoryStorage()
+  storage.setItem('maslul:simulation-params:v1', JSON.stringify({ ...expected, generator: undefined }))
+  expect(loadSavedParams(storage)).toEqual(expected)
+  for (const invalid of ['', 'future']) {
+    query.set('generator', invalid)
+    expect(decodeParams(query.toString())).toBeNull()
+  }
+  storage.setItem('maslul:simulation-params:v1', JSON.stringify({ ...expected, generator: null }))
+  expect(loadSavedParams(storage)).toBeNull()
+})

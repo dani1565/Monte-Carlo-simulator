@@ -1,13 +1,13 @@
 import type { SimulationParams } from '../simulation/types'
 import { DEFAULT_SIMULATION_PARAMS } from '../simulation/defaults'
-import { validateSimulationParams } from '../simulation/validation'
+import { isGenerator, validateSimulationParams } from '../simulation/validation'
 
 const STORAGE_KEY = 'maslul:simulation-params:v1'
 const PARAMETER_KEYS: (keyof SimulationParams)[] = [
   'initialInvestment', 'leverages', 'years', 'paths', 'annualDrift', 'annualVolatility',
-  'degreesOfFreedom', 'cvarPercentile', 'positiveTailPercentile', 'seed', 'tradingDays',
+  'degreesOfFreedom', 'cvarPercentile', 'positiveTailPercentile', 'seed', 'tradingDays', 'generator',
 ]
-const REQUIRED_PARAMETER_KEYS = PARAMETER_KEYS.filter((key) => key !== 'positiveTailPercentile')
+const REQUIRED_PARAMETER_KEYS = PARAMETER_KEYS.filter((key) => key !== 'positiveTailPercentile' && key !== 'generator')
 
 export function hasInvalidScenario(search: string): boolean {
   const query = new URLSearchParams(search)
@@ -25,6 +25,7 @@ export function encodeParams(params: SimulationParams): string {
   query.set('degreesOfFreedom', String(params.degreesOfFreedom))
   query.set('cvarPercentile', String(params.cvarPercentile))
   query.set('positiveTailPercentile', String(params.positiveTailPercentile))
+  query.set('generator', params.generator)
   query.set('seed', String(params.seed))
   query.set('tradingDays', String(params.tradingDays))
   return query.toString()
@@ -35,7 +36,10 @@ export function decodeParams(value: string): SimulationParams | null {
   const query = new URLSearchParams(value.startsWith('?') ? value.slice(1) : value)
   if (REQUIRED_PARAMETER_KEYS.some((key) => !query.get(key)?.trim())) return null
   if (PARAMETER_KEYS.some((key) => query.getAll(key).length > 1)) return null
+  const generator = query.get('generator') ?? 'xorshift32'
+  if (!isGenerator(generator)) return null
   const params: SimulationParams = {
+    generator,
     initialInvestment: Number(query.get('initialInvestment')),
     leverages: (query.get('leverages') ?? '').split(',').map(Number),
     years: Number(query.get('years')),
@@ -61,7 +65,7 @@ export function loadSavedParams(storage: Storage): SimulationParams | null {
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<SimulationParams>
     if (!parsed || REQUIRED_PARAMETER_KEYS.some((key) => !(key in parsed))) return null
-    const params = { ...DEFAULT_SIMULATION_PARAMS, ...parsed }
+    const params: SimulationParams = { ...DEFAULT_SIMULATION_PARAMS, generator: 'xorshift32', ...parsed }
     return Object.keys(validateSimulationParams(params)).length ? null : params
   } catch {
     return null
