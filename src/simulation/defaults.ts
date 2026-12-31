@@ -10,6 +10,7 @@ export const DEFAULT_SIMULATION_PARAMS: SimulationParams = {
   degreesOfFreedom: 5,
   cvarPercentile: 0.05,
   positiveTailPercentile: 0.05,
+  generator: 'xoshiro128ss-v1',
   seed: 2026,
   tradingDays: 252,
 }

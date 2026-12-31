@@ -113,3 +113,9 @@ Nassim Nicholas Taleb, *The Black Swan: The Impact of the Highly Improbable*, Ra
 
 - NIST/SEMATECH, “t Distribution”: השונות קיימת עבור `df > 2`, אך הקורטוזיס והמומנט הרביעי קיימים רק עבור `df > 4`.
 - Edwin B. Wilson, “Probable Inference, the Law of Succession, and Statistical Inference”, JASA 22(158), 1927, https://doi.org/10.1080/01621459.1927.10502953 — מקור לרווח הסמך הבינומי המוצע עבור שיעור המחיקה.
+
+## מחולל ההגרלות
+
+- [Blackman & Vigna, xoshiro128** 1.1](https://prng.di.unimi.it/xoshiro128starstar.c) — מעבר מצב ופונקציית הפלט.
+- [Vigna, SplitMix64](https://prng.di.unimi.it/splitmix64.c) — הרחבת ה־seed בעת האתחול. סדר המילים והמרת הפלט מתועדים ב־[מודל](model.md).
+- `src/simulation/random.test.ts` משווה למילות ייחוס עבור 0, 2026 ו־2³²−1 ולתוצאת מנוע מהגרסה הישנה. מחקר היציבות מ־2026-08-31 משתמש במפורש ב־`xorshift32` כדי לשמר את תוצאות המחקר.

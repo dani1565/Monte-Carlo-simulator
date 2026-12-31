@@ -17,7 +17,7 @@ export function simulate(params: SimulationParams, onProgress?: (progress: numbe
   if (Number.isInteger(params.paths) && params.paths > 0 && params.paths < 100) delete errors.paths
   if (Object.keys(errors).length) throw new RangeError(Object.values(errors).join(' '))
   const started = performance.now()
-  const random = new SeededRandom(params.seed)
+  const random = new SeededRandom(params.seed, params.generator)
   const values = params.leverages.map(() => new Float64Array(params.paths).fill(params.initialInvestment))
   const tiny = params.leverages.map(() => new Map<number, number>())
   const wipedOut = params.leverages.map(() => new Uint8Array(params.paths))

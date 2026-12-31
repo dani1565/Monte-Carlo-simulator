@@ -14,6 +14,7 @@ import {
 } from './simulation/statisticalReliability'
 import type { StatisticalWarningLevel } from './simulation/statisticalReliability'
 import type { SimulationParams, SimulationResult } from './simulation/types'
+import { requiresManualRun } from './simulation/workload'
 import { validateSimulationParams } from './simulation/validation'
 import { decodeParams, encodeParams, hasInvalidScenario, safeBrowserLoad, safeBrowserSave } from './state/parameterStorage'
 
@@ -33,6 +34,7 @@ export default function App() {
   const validationErrors = useMemo(() => validateSimulationParams(params), [params])
   const hasValidationErrors = Object.keys(validationErrors).length > 0
 
+  const manual = !hasValidationErrors && requiresManualRun(params)
   const runSimulation = useCallback(() => {
     if (hasValidationErrors) return
     window.clearTimeout(timerRef.current)
@@ -75,13 +77,13 @@ export default function App() {
     setError('')
     setShareFeedback('')
     if (hasValidationErrors) return
-    timerRef.current = window.setTimeout(runSimulation, 450)
+    if (!manual) timerRef.current = window.setTimeout(runSimulation, 450)
     return () => {
       window.clearTimeout(timerRef.current)
       workerRef.current?.terminate()
       workerRef.current = null
     }
-  }, [hasValidationErrors, runSimulation])
+  }, [hasValidationErrors, manual, runSimulation])
 
   useEffect(() => {
     if (!hasValidationErrors) safeBrowserSave(window, params)
@@ -92,9 +94,10 @@ export default function App() {
   }, [result, selectedLeverage])
 
   const stale = result && (hasValidationErrors || encodeParams(result.params) !== encodeParams(params))
+  const waiting = manual && !running && !error && (!result || stale)
   const selectedResult = result?.results.find((item) => item.leverage === selectedLeverage) ?? result?.results[0]
   const affectedResults = result?.results.filter((item) => item.valueLimitExceededCount > 0) ?? []
-  const computeLabel = params.paths <= 5_000 ? 'חישוב קל' : params.paths <= 10_000 ? 'חישוב בינוני' : 'חישוב כבד'
+  const computeLabel = manual ? 'הרצה ידנית' : params.paths <= 5_000 ? 'חישוב קל' : params.paths <= 10_000 ? 'חישוב בינוני' : 'חישוב כבד'
   const pathsAdvisory = !validationErrors.paths && params.paths > 10_000
     ? 'מעל 10,000 מסלולים שימושי בעיקר לבדיקת אירועים נדירים ועלול להאריך משמעותית את החישוב.'
     : undefined
@@ -113,7 +116,7 @@ export default function App() {
     return `בתרחיש הזה הפער בין הממוצע לחציון מתון יחסית, אך הזנב השלילי עדיין ראוי לתשומת לב.`
   }, [selectedResult])
 
-  const updateNumber = (key: Exclude<keyof SimulationParams, 'leverages'>, raw: string, scale = 1) => {
+  const updateNumber = (key: Exclude<keyof SimulationParams, 'leverages' | 'generator'>, raw: string, scale = 1) => {
     setInvalidLink(false)
     setDrafts((current) => ({ ...current, [key]: raw }))
     const value = raw.trim() === '' ? Number.NaN : Number(raw) / scale
@@ -144,7 +147,7 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand-group"><div className="brand-mark">מ</div><div><h1>מבחן המינוף</h1><p>מעבדת סיכון ממונף</p></div></div>
-        <div className={`status-pill${running ? ' status-pill--running' : ''}`}><span className={running ? 'pulse' : ''} />{running ? `מחשב · ${Math.round(progress * 100)}%` : hasValidationErrors ? 'בדקו את הפרמטרים' : error ? 'החישוב נכשל' : 'המודל מוכן'}</div>
+        <div className={`status-pill${running ? ' status-pill--running' : ''}`}><span className={running ? 'pulse' : ''} />{running ? `מחשב · ${Math.round(progress * 100)}%` : hasValidationErrors ? 'בדקו את הפרמטרים' : error ? 'החישוב נכשל' : waiting ? 'ממתין להפעלה' : 'המודל מוכן'}</div>
       </header>
 
       <section className="hero">
@@ -182,10 +185,35 @@ export default function App() {
             <ParameterField id="degreesOfFreedom" label="עובי הזנבות" description={`${tailLabel(params.degreesOfFreedom)}. פחות דרגות חופש נותנות זנבות כבדים יותר, אך הסיכוי לחצות סף הפסד מסוים לא בהכרח גדל.`} details={PARAMETER_HELP.degreesOfFreedom.details} unit="df" value={drafts.degreesOfFreedom} {...PARAMETER_LIMITS.degreesOfFreedom} range advisory={dfAdvisory} advisoryTone={dfWarningLevel ?? undefined} error={validationErrors.degreesOfFreedom} onChange={(value) => updateNumber('degreesOfFreedom', value)} />
             <ParameterField id="cvarPercentile" label="זנב CVaR" description="קובע איזה אחוז מהתרחישים הגרועים ייכלל בממוצע." details={PARAMETER_HELP.cvarPercentile.details} unit="%" value={drafts.cvarPercentile} min={1} max={25} step={1} range error={validationErrors.cvarPercentile} onChange={(value) => updateNumber('cvarPercentile', value, 100)} />
             <ParameterField id="positiveTailPercentile" label="זנב חיובי" description="קובע איזה אחוז מהתרחישים הטובים ייכלל בממוצע." details={PARAMETER_HELP.positiveTailPercentile.details} unit="%" value={drafts.positiveTailPercentile} min={1} max={25} step={1} range error={validationErrors.positiveTailPercentile} onChange={(value) => updateNumber('positiveTailPercentile', value, 100)} />
-            <ParameterField id="seed" label="זרע אקראי (seed)" description="seed קבוע משחזר את אותה סדרת תרחישים; seed חדש יוצר סדרה חדשה." details={PARAMETER_HELP.seed.details} unit="seed" value={drafts.seed} {...PARAMETER_LIMITS.seed} error={validationErrors.seed} action={{ label: 'הגרל seed אקראי', icon: '↻', onClick: () => updateNumber('seed', String(Math.floor(Math.random() * 1_000_000))) }} onChange={(value) => updateNumber('seed', value)} />
+            <div className="parameter-field generator-field">
+              <label className="field-label" htmlFor="generator">מחולל מספרים אקראיים</label>
+              <select
+                id="generator"
+                aria-describedby="generator-description"
+                value={params.generator}
+                onChange={(event) => {
+                  const generator = event.target.value as SimulationParams['generator']
+                  setInvalidLink(false)
+                  setParams((current) => ({ ...current, generator }))
+                }}
+              >
+                <option value="xoshiro128ss-v1">חדש · xoshiro128**&lrm;</option>
+                <option value="xorshift32">תאימות · xorshift32</option>
+              </select>
+              <p className="field-description" id="generator-description">{PARAMETER_HELP.generator.details}</p>
+            </div>
+            <ParameterField id="seed" label="זרע אקראי (seed)" description="באותו מחולל ובאותן הגדרות, אותו seed משחזר את אותם מסלולי שוק." details={PARAMETER_HELP.seed.details} unit="seed" value={drafts.seed} {...PARAMETER_LIMITS.seed} error={validationErrors.seed} action={{ label: 'הגרל seed אקראי', icon: '↻', onClick: () => updateNumber('seed', String(Math.floor(Math.random() * 1_000_000))) }} onChange={(value) => updateNumber('seed', value)} />
             <ParameterField id="tradingDays" label="ימי מסחר בשנה" description="קובע כמה צעדים יומיים יש בכל שנת סימולציה." details={PARAMETER_HELP.tradingDays.details} unit="ימים" value={drafts.tradingDays} {...PARAMETER_LIMITS.tradingDays} error={validationErrors.tradingDays} onChange={(value) => updateNumber('tradingDays', value)} />
           </fieldset>
-          <button className="run-button" onClick={runSimulation} disabled={running || hasValidationErrors}>{running ? 'מחשב תרחישים…' : 'הרץ סימולציה'}<span>←</span></button>
+          {manual && !running && (
+            <p className="manual-run-note" role="status">
+              חישוב כבד במיוחד. כל עוד העומס גבוה, החישוב יתחיל רק בלחיצה על כפתור ההרצה.
+              {params.generator === 'xorshift32' && (
+                <> בגרסת התאימות רצף ההגרלות עלול לחזור על עצמו בהרצות גדולות מאוד. מעבר למחולל החדש משנה את מסלולי השוק.</>
+              )}
+            </p>
+          )}
+          <button id="run" className="run-button" onClick={runSimulation} disabled={running || hasValidationErrors}>{running ? 'מחשב תרחישים…' : 'הרץ סימולציה'}<span>←</span></button>
           <p className="run-disclaimer">כלי כללי בלבד, ללא התאמה אישית ואינו תחליף לייעוץ מקצועי. מינוף עלול להביא לאובדן מלוא ההשקעה. <a href="#legal-disclaimer">להבהרה המשפטית המלאה</a></p>
           {hasValidationErrors && <p className="validation-summary" role="alert">יש לתקן את הערכים המסומנים לפני הרצת הסימולציה.</p>}
           {running && <div className="progress-track" role="progressbar" aria-valuenow={Math.round(progress * 100)}><span style={{ width: `${progress * 100}%` }} /></div>}
@@ -193,7 +221,8 @@ export default function App() {
         </aside>
 
         <section className="dashboard" aria-live="polite">
-          <div className="section-title"><div><p className="eyebrow">תמונת מצב</p><h3>מה קרה לכסף?</h3></div>{result && <span>{result.params.paths.toLocaleString('he-IL')} מסלולים · {result.params.years} שנים · {(result.durationMs / 1000).toFixed(1)} שנ׳</span>}</div>
+          <div className="section-title"><div><p className="eyebrow">תמונת מצב</p><h3>מה קרה לכסף?</h3></div>{result && <span>{result.params.paths.toLocaleString('he-IL')} מסלולים · {result.params.years} שנים · {(result.durationMs / 1000).toFixed(1)} שנ׳ · <bdi>{result.params.generator === 'xorshift32' ? 'xorshift32' : 'xoshiro128**'}</bdi></span>}</div>
+          {waiting && <p className="field-advisory">חישוב כבד במיוחד. <a href="#run">מעבר לכפתור ההרצה</a></p>}
           {stale && <p className="results-status field-advisory" role="status">מוצגות תוצאות ההרצה האחרונה שהושלמה. הפרמטרים הנוכחיים שונים.</p>}
           {result ? <>
             {affectedResults.length > 0 && <section className="value-limit-warning" role="alert" aria-label="חריגה מתקרת החישוב">
@@ -215,7 +244,7 @@ export default function App() {
               <div className="tail-panel"><div><p className="eyebrow">התרחיש הרע</p><h3>אם נופלים לזנב, כמה כואב?</h3><p>ב־{percentageInput(result.params.cvarPercentile)}% התרחישים הגרועים, השווי הסופי הממוצע הוא <b><ValueDisplay value={formatCurrency(selectedResult.cvar)} lowerBound={selectedResult.valueLimitExceededCount > 0} /></b> (<ValueDisplay value={formatMultiple(selectedResult.cvar / result.params.initialInvestment)} lowerBound={selectedResult.valueLimitExceededCount > 0} />).</p><TailSamplingNote paths={result.params.paths} percentile={result.params.cvarPercentile} /></div><div className="tail-number"><ValueDisplay value={formatCurrency(selectedResult.cvar)} lowerBound={selectedResult.valueLimitExceededCount > 0} /><small>CVaR</small></div></div>
               <div className="tail-panel positive-tail"><div><p className="eyebrow">התרחיש הטוב</p><h3>מה קורה בזנב החיובי?</h3><p>ב־{percentageInput(result.params.positiveTailPercentile)}% התרחישים הטובים ביותר, השווי הסופי הממוצע הוא <b><ValueDisplay value={formatCurrency(selectedResult.positiveTailAverage)} lowerBound={selectedResult.valueLimitExceededCount > 0} /></b> (<ValueDisplay value={formatMultiple(selectedResult.positiveTailAverage / result.params.initialInvestment)} lowerBound={selectedResult.valueLimitExceededCount > 0} />).</p><TailSamplingNote paths={result.params.paths} percentile={result.params.positiveTailPercentile} /></div><div className="tail-number"><ValueDisplay value={formatCurrency(selectedResult.positiveTailAverage)} lowerBound={selectedResult.valueLimitExceededCount > 0} /><small>ממוצע זנב חיובי</small></div></div>
             </div>}
-          </> : error || hasValidationErrors ? null : <LoadingCards />}
+          </> : error || hasValidationErrors || waiting ? null : <LoadingCards />}
         </section>
       </div>
       <section id="legal-disclaimer" className="legal-disclaimer" role="note" aria-labelledby="legal-disclaimer-title">
@@ -265,6 +294,10 @@ const PARAMETER_HELP = {
   positiveTailPercentile: {
     glossaryLabel: 'זנב חיובי',
     details: 'האחוז מהתוצאות הסופיות הטובות ביותר שהכלי ממוצע. לדוגמה, 5% מתוך 2,000 מסלולים מבוסס על 100 תוצאות בלבד; תוצאות קצה חיוביות נדירות עלולות להשתנות בין seeds.',
+  },
+  generator: {
+    glossaryLabel: 'מחולל מספרים אקראיים',
+    details: 'המחולל קובע את רצף ההגרלות. לשחזור תרחיש ישן בחרו בגרסת התאימות ושמרו על אותו seed.',
   },
   seed: {
     glossaryLabel: 'זרע אקראי (seed)',
